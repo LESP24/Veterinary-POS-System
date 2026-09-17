@@ -1,19 +1,20 @@
-   CLINICA VETERINARIA BEETHOVEN
 ================================
-Fecha: 30/06/2026 14:11
-Folio: 20260630141147
-Cajero: Baraquiel
+ CLINICA VETERINARIA BEETHOVEN  
+================================
+Folio: 20260902203518
+Fecha: 02/09/2026 20:35
 --------------------------------
-CANT DESCRIPCION       IMPORTE
+Cant | Producto        | Importe
 --------------------------------
-1    BANO SIMPLE        $200.00
+   1 | CONSULTA      | $250.00
+   1 | Vacuna VANGUA | $200.00
+--------------------------------
+TOTAL A PAGAR:        $450.00
+RECIBIDO:             $500.00
+CAMBIO:               $50.00
 ================================
-TOTAL:                 $   200.00
-PAGADO (TRAN):        $   200.00
-CAMBIO:                $     0.00
+    ¡Gracias por su compra!     
 ================================
-   Gracias por su preferencia!  
-
 
 
 

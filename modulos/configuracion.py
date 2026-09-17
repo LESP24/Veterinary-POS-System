@@ -42,92 +42,154 @@ class PestanaConfiguracion(tk.Frame):
         else:
             messagebox.showerror("Acceso Denegado", "El PIN ingresado es incorrecto.")
 
+    # --- FUNCIONES DE BASE DE DATOS PARA CONFIGURACIÓN ---
+    def get_config(self, clave, default=""):
+        conn = db.conectar(); cursor = conn.cursor()
+        cursor.execute("SELECT valor FROM configuracion WHERE clave=?", (clave,))
+        res = cursor.fetchone()
+        conn.close()
+        return res[0] if res else default
+
+    def set_config(self, clave, valor):
+        conn = db.conectar(); cursor = conn.cursor()
+        cursor.execute("SELECT valor FROM configuracion WHERE clave=?", (clave,))
+        if cursor.fetchone():
+            cursor.execute("UPDATE configuracion SET valor=? WHERE clave=?", (valor, clave))
+        else:
+            cursor.execute("INSERT INTO configuracion (clave, valor) VALUES (?, ?)", (clave, valor))
+        conn.commit(); conn.close()
+
     # A partir de aquí todo está protegido. Los empleados jamás verán esto sin el PIN.
     def setup_ui(self):
-        f_main = tk.Frame(self, bg=config.COLOR_FONDO)
-        f_main.pack(fill="both", expand=True, padx=40, pady=20)
+        # Encabezado Principal (con el botón para volver a bloquear la pantalla)
+        f_header = tk.Frame(self, bg="#34495e", height=60)
+        f_header.pack(fill="x")
+        tk.Label(f_header, text="⚙️ CONFIGURACIÓN GENERAL DEL SISTEMA", font=("Segoe UI", 16, "bold"), bg="#34495e", fg="white").pack(side="left", padx=20, pady=15)
+        tk.Button(f_header, text="🔒 BLOQUEAR PANTALLA", bg="#c0392b", fg="white", font=("Segoe UI", 10, "bold"), cursor="hand2", command=self.pantalla_bloqueo).pack(side="right", padx=20)
 
-        # Botón para volver a bloquear la pantalla y que no se quede abierta si el admin se va
-        f_head = tk.Frame(f_main, bg=config.COLOR_FONDO)
-        f_head.pack(fill="x", pady=(0, 20))
-        tk.Label(f_head, text="⚙️ CONFIGURACIÓN GENERAL DEL SISTEMA", font=("Segoe UI", 16, "bold"), bg=config.COLOR_FONDO, fg="#2C3E50").pack(side="left")
-        tk.Button(f_head, text="🔒 BLOQUEAR PANTALLA", bg="#c0392b", fg="white", font=("Segoe UI", 9, "bold"), command=self.pantalla_bloqueo).pack(side="right")
-
-        # --- PANEL IZQUIERDO: DATOS DE LA CLÍNICA (MARCA BLANCA) ---
-        f_izq = tk.LabelFrame(f_main, text=" Datos del Negocio (Para Tickets y Reportes) ", bg="white", font=("Segoe UI", 11, "bold"), padx=20, pady=20)
-        f_izq.pack(side="left", fill="both", expand=True, padx=(0, 10))
-
-        campos = [("Nombre de la Clínica:", "nombre_clinica"), 
-                  ("Dirección:", "direccion_clinica"), 
-                  ("Teléfono:", "telefono_clinica"), 
-                  ("Mensaje al final del Ticket:", "mensaje_ticket")]
+        # Contenedor de Pestañas (Estilo Eleventa)
+        estilo = ttk.Style()
+        estilo.configure("TNotebook.Tab", font=("Segoe UI", 11, "bold"), padding=[15, 5])
         
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True, padx=20, pady=20)
+
+        # ================= PESTAÑA 1: DATOS DEL NEGOCIO =================
+        tab_negocio = tk.Frame(self.notebook, bg="white")
+        self.notebook.add(tab_negocio, text="🏢 Datos del Negocio (Ticket)")
+        
+        f_form_negocio = tk.Frame(tab_negocio, bg="white", pady=20, padx=30)
+        f_form_negocio.pack(anchor="w")
+
+        tk.Label(f_form_negocio, text="Personalización del Ticket de Venta", font=("Segoe UI", 14, "bold"), bg="white", fg="#2980b9").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 20))
+
         self.entradas = {}
-        for texto, clave in campos:
-            tk.Label(f_izq, text=texto, bg="white", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 2))
-            ent = ttk.Entry(f_izq, font=("Segoe UI", 11))
-            ent.pack(fill="x")
+        campos_negocio = [
+            ("Nombre de la Clínica:", "nombre_clinica"),
+            ("Dirección:", "direccion_clinica"),
+            ("Teléfono:", "telefono_clinica"),
+            ("Mensaje al final del Ticket:", "mensaje_ticket"),
+        ]
+        for i, (texto, clave) in enumerate(campos_negocio, start=1):
+            tk.Label(f_form_negocio, text=texto, font=("Segoe UI", 11), bg="white").grid(row=i, column=0, sticky="w", pady=10)
+            ent = ttk.Entry(f_form_negocio, width=50, font=("Segoe UI", 11))
+            ent.grid(row=i, column=1, padx=10)
             self.entradas[clave] = ent
 
-        tk.Button(f_izq, text="💾 GUARDAR DATOS DEL NEGOCIO", bg="#2980b9", fg="white", font=("Segoe UI", 10, "bold"), command=self.guardar_datos).pack(pady=20, fill="x")
+        tk.Button(f_form_negocio, text="💾 GUARDAR DATOS DEL NEGOCIO", bg="#2980b9", fg="white", font=("Segoe UI", 11, "bold"), cursor="hand2", command=self.guardar_datos_negocio, padx=20).grid(row=len(campos_negocio)+1, column=1, sticky="e", pady=30)
 
-        # --- PANEL DERECHO: RESPALDOS Y SEGURIDAD ---
-        f_der = tk.LabelFrame(f_main, text=" Seguridad y Respaldos Automáticos ", bg="white", font=("Segoe UI", 11, "bold"), padx=20, pady=20)
-        f_der.pack(side="right", fill="both", expand=True, padx=(10, 0))
-
-        tk.Label(f_der, text="Carpeta / Memoria USB para Respaldos:", bg="white", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 2))
+        # ================= PESTAÑA 2: SEGURIDAD Y CAJEROS =================
+        tab_seguridad = tk.Frame(self.notebook, bg="white")
+        self.notebook.add(tab_seguridad, text="🔐 Seguridad y Accesos")
         
-        f_ruta = tk.Frame(f_der, bg="white")
-        f_ruta.pack(fill="x")
-        self.e_ruta_usb = ttk.Entry(f_ruta, font=("Segoe UI", 10))
-        self.e_ruta_usb.pack(side="left", fill="x", expand=True, padx=(0, 5))
-        tk.Button(f_ruta, text="📁 SELECCIONAR USB", bg="#f39c12", fg="white", font=("Segoe UI", 9, "bold"), command=self.seleccionar_ruta).pack(side="right")
+        f_sec = tk.Frame(tab_seguridad, bg="white", pady=20, padx=30)
+        f_sec.pack(anchor="w")
 
-        tk.Label(f_der, text="* El sistema hará una copia automática a esta USB al cerrarse.", bg="white", fg="#7f8c8d", font=("Segoe UI", 8, "italic")).pack(anchor="w", pady=5)
+        tk.Label(f_sec, text="Control de Permisos y PIN", font=("Segoe UI", 14, "bold"), bg="white", fg="#2980b9").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 20))
 
-        tk.Button(f_der, text="🔄 HACER RESPALDO MANUAL AHORA", bg="#27ae60", fg="white", font=("Segoe UI", 10, "bold"), command=self.respaldo_manual).pack(pady=20, fill="x")
+        # PIN Admin
+        tk.Label(f_sec, text="PIN de Administrador (Cortes y Cancelaciones):", font=("Segoe UI", 11), bg="white").grid(row=1, column=0, sticky="w", pady=15)
+        self.e_pin_admin = ttk.Entry(f_sec, width=20, font=("Segoe UI", 12), show="*"); self.e_pin_admin.grid(row=1, column=1, padx=10)
+        tk.Button(f_sec, text="🔄 Actualizar PIN Admin", bg="#e74c3c", fg="white", font=("Segoe UI", 10, "bold"), command=lambda: self.actualizar_pin('pin_admin', self.e_pin_admin.get())).grid(row=1, column=2, padx=10)
 
-        tk.Label(f_der, text="Cambiar PIN de Administrador:", bg="white", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 2))
-        self.e_nuevo_pin = ttk.Entry(f_der, font=("Segoe UI", 11), show="*")
-        self.e_nuevo_pin.pack(fill="x")
-        tk.Button(f_der, text="🔑 ACTUALIZAR PIN", bg="#c0392b", fg="white", font=("Segoe UI", 10, "bold"), command=self.cambiar_pin).pack(pady=10, fill="x")
+        # PIN Empleados (Devoluciones)
+        tk.Label(f_sec, text="PIN de Empleados (Solo Devoluciones Parciales):", font=("Segoe UI", 11), bg="white").grid(row=2, column=0, sticky="w", pady=15)
+        self.e_pin_emp = ttk.Entry(f_sec, width=20, font=("Segoe UI", 12), show="*"); self.e_pin_emp.grid(row=2, column=1, padx=10)
+        tk.Button(f_sec, text="🔄 Actualizar PIN Empleados", bg="#f39c12", fg="white", font=("Segoe UI", 10, "bold"), command=lambda: self.actualizar_pin('pin_devolucion', self.e_pin_emp.get())).grid(row=2, column=2, padx=10)
 
+        # ================= PESTAÑA 3: DISPOSITIVOS =================
+        tab_disp = tk.Frame(self.notebook, bg="white")
+        self.notebook.add(tab_disp, text="🖨️ Dispositivos (Hardware)")
+
+        f_hd = tk.Frame(tab_disp, bg="white", pady=20, padx=30)
+        f_hd.pack(anchor="w")
+
+        tk.Label(f_hd, text="Configuración de Periféricos", font=("Segoe UI", 14, "bold"), bg="white", fg="#2980b9").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 20))
+
+        tk.Label(f_hd, text="Puerto del Cajón de Dinero (Ej. COM3, COM4):", font=("Segoe UI", 11), bg="white").grid(row=1, column=0, sticky="w", pady=10)
+        self.e_puerto_cajon = ttk.Entry(f_hd, width=20, font=("Segoe UI", 11)); self.e_puerto_cajon.grid(row=1, column=1, padx=10)
+        tk.Button(f_hd, text="💾 Guardar Puerto", bg="#34495e", fg="white", font=("Segoe UI", 10, "bold"), command=self.guardar_puerto_cajon).grid(row=1, column=2, padx=10)
+
+        # ================= PESTAÑA 4: RESPALDOS Y MANTENIMIENTO =================
+        tab_manto = tk.Frame(self.notebook, bg="white")
+        self.notebook.add(tab_manto, text="💾 Respaldos (Backup)")
+
+        f_bkp = tk.Frame(tab_manto, bg="white", pady=20, padx=30)
+        f_bkp.pack(anchor="w", fill="x")
+
+        tk.Label(f_bkp, text="Seguridad de la Base de Datos", font=("Segoe UI", 14, "bold"), bg="white", fg="#2980b9").pack(anchor="w", pady=(0, 20))
+
+        tk.Label(f_bkp, text="Carpeta / Memoria USB para Respaldos:", font=("Segoe UI", 11), bg="white").pack(anchor="w", pady=(10, 5))
+        
+        f_ruta = tk.Frame(f_bkp, bg="white")
+        f_ruta.pack(fill="x", pady=5)
+        self.e_ruta_usb = ttk.Entry(f_ruta, font=("Segoe UI", 11))
+        self.e_ruta_usb.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        tk.Button(f_ruta, text="📁 SELECCIONAR USB", bg="#f39c12", fg="white", font=("Segoe UI", 10, "bold"), command=self.seleccionar_ruta).pack(side="left")
+
+        tk.Label(f_bkp, text="* El sistema hará una copia automática a esta USB al cerrarse.", font=("Segoe UI", 9, "italic"), bg="white", fg="#7f8c8d").pack(anchor="w", pady=5)
+
+        tk.Button(f_bkp, text="🔄 HACER RESPALDO MANUAL AHORA", bg="#27ae60", fg="white", font=("Segoe UI", 12, "bold"), cursor="hand2", pady=5, command=self.respaldo_manual).pack(fill="x", pady=30)
+
+    # --- MÉTODOS DE FUNCIONAMIENTO ---
     def cargar_datos(self):
-        conn = db.conectar(); cursor = conn.cursor()
-        claves = ["nombre_clinica", "direccion_clinica", "telefono_clinica", "mensaje_ticket", "ruta_respaldo_usb"]
-        
-        for clave in claves:
-            cursor.execute("SELECT valor FROM configuracion WHERE clave=?", (clave,))
-            res = cursor.fetchone()
-            if res:
-                if clave in self.entradas:
-                    self.entradas[clave].insert(0, res[0])
-                elif clave == "ruta_respaldo_usb":
-                    self.e_ruta_usb.insert(0, res[0])
-        conn.close()
-
-    def guardar_datos(self):
-        conn = db.conectar(); cursor = conn.cursor()
+        # Datos del negocio
         for clave, ent in self.entradas.items():
-            valor = ent.get().strip()
-            cursor.execute("SELECT clave FROM configuracion WHERE clave=?", (clave,))
-            if cursor.fetchone():
-                cursor.execute("UPDATE configuracion SET valor=? WHERE clave=?", (valor, clave))
-            else:
-                cursor.execute("INSERT INTO configuracion (clave, valor) VALUES (?, ?)", (clave, valor))
-        conn.commit(); conn.close()
-        messagebox.showinfo("Éxito", "Los datos del negocio se han actualizado. Aparecerán en los próximos tickets.")
+            ent.delete(0, tk.END)
+            ent.insert(0, self.get_config(clave, ''))
+
+        # Seguridad
+        self.e_pin_admin.delete(0, tk.END); self.e_pin_admin.insert(0, self.get_config('pin_admin', '1234'))
+        self.e_pin_emp.delete(0, tk.END); self.e_pin_emp.insert(0, self.get_config('pin_devolucion', '0000'))
+
+        # Hardware
+        self.e_puerto_cajon.delete(0, tk.END); self.e_puerto_cajon.insert(0, self.get_config('puerto_cajon', 'COM3'))
+
+        # Respaldos
+        self.e_ruta_usb.delete(0, tk.END); self.e_ruta_usb.insert(0, self.get_config('ruta_respaldo_usb', ''))
+
+    def guardar_datos_negocio(self):
+        for clave, ent in self.entradas.items():
+            self.set_config(clave, ent.get().strip())
+        messagebox.showinfo("Guardado", "Los datos del negocio se han actualizado para los próximos tickets.")
+
+    def actualizar_pin(self, clave, nuevo_pin):
+        if not nuevo_pin.strip():
+            return messagebox.showwarning("Aviso", "El PIN no puede estar vacío.")
+        self.set_config(clave, nuevo_pin.strip())
+        messagebox.showinfo("Actualizado", "El PIN de seguridad se ha actualizado correctamente.")
+
+    def guardar_puerto_cajon(self):
+        puerto = self.e_puerto_cajon.get().strip().upper()
+        self.set_config('puerto_cajon', puerto)
+        messagebox.showinfo("Actualizado", f"Puerto del cajón configurado en: {puerto}")
 
     def seleccionar_ruta(self):
         ruta = filedialog.askdirectory(title="Selecciona la memoria USB o carpeta de respaldo")
         if ruta:
             self.e_ruta_usb.delete(0, tk.END)
             self.e_ruta_usb.insert(0, ruta)
-            conn = db.conectar(); cursor = conn.cursor()
-            cursor.execute("SELECT clave FROM configuracion WHERE clave='ruta_respaldo_usb'")
-            if cursor.fetchone(): cursor.execute("UPDATE configuracion SET valor=? WHERE clave='ruta_respaldo_usb'", (ruta,))
-            else: cursor.execute("INSERT INTO configuracion (clave, valor) VALUES ('ruta_respaldo_usb', ?)", (ruta,))
-            conn.commit(); conn.close()
+            self.set_config('ruta_respaldo_usb', ruta)
             messagebox.showinfo("Ruta Guardada", "Las copias de seguridad automáticas se guardarán en esta ruta.")
 
     def respaldo_manual(self):
@@ -144,14 +206,3 @@ class PestanaConfiguracion(tk.Frame):
             messagebox.showinfo("Respaldo Exitoso", f"Se ha guardado una copia exacta de la base de datos en:\n\n{ruta_destino}")
         except Exception as e:
             messagebox.showerror("Error de Respaldo", f"Hubo un problema al copiar el archivo: {e}")
-
-    def cambiar_pin(self):
-        nuevo_pin = self.e_nuevo_pin.get().strip()
-        if not nuevo_pin: return
-        conn = db.conectar(); cursor = conn.cursor()
-        cursor.execute("SELECT clave FROM configuracion WHERE clave='pin_admin'")
-        if cursor.fetchone(): cursor.execute("UPDATE configuracion SET valor=? WHERE clave='pin_admin'", (nuevo_pin,))
-        else: cursor.execute("INSERT INTO configuracion (clave, valor) VALUES ('pin_admin', ?)", (nuevo_pin,))
-        conn.commit(); conn.close()
-        self.e_nuevo_pin.delete(0, tk.END)
-        messagebox.showinfo("PIN Actualizado", "El PIN de Administrador ha sido cambiado con éxito.")

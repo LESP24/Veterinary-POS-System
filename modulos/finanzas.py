@@ -13,7 +13,7 @@ class PestanaFinanzas(tk.Frame):
         self.setup_ui()
 
     def _migrar_bd(self):
-        """Agrega la columna 'descripcion' a detalle_venta si no existe (mismo fix que en caja.py)."""
+        """Agrega la columna 'descripcion' a detalle_venta si no existe."""
         conn = db.conectar(); cursor = conn.cursor()
         try:
             cursor.execute("ALTER TABLE detalle_venta ADD COLUMN descripcion TEXT")
@@ -23,12 +23,6 @@ class PestanaFinanzas(tk.Frame):
         conn.close()
 
     def resolver_nombre_item(self, cursor, codigo, descripcion=None):
-        """
-        Devuelve el nombre real de un producto/servicio para mostrar en reportes.
-        1. Si existe 'descripcion' guardada (ventas nuevas) se usa esa, es el nombre exacto.
-        2. Si no (ventas viejas antes de este fix), se reconstruye lo mejor posible
-           a partir del código o del catálogo de productos.
-        """
         if descripcion:
             return descripcion
         if str(codigo).startswith("SERV_"):
@@ -90,6 +84,47 @@ class PestanaFinanzas(tk.Frame):
             conn.commit(); conn.close()
             self.cargar_finanzas(fecha_iso)
 
+    def construir_ranking(self, parent, cursor, fecha):
+        """Muestra el ranking de productos/servicios más vendidos del día en el panel dado."""
+        lbl_rank_head = tk.Label(parent, text="🏆 RANKING DE VENTAS DEL DÍA", font=("Segoe UI", 11, "bold"), bg="#2C3E50", fg="white", pady=8)
+        lbl_rank_head.pack(fill="x")
+
+        cols = ("Nombre", "Tipo", "Cantidad", "Total")
+        tree_rank = ttk.Treeview(parent, columns=cols, show="headings", style="Premium.Treeview")
+        tree_rank.heading("Nombre", text="Producto/Servicio")
+        tree_rank.heading("Tipo", text="Tipo")
+        tree_rank.heading("Cantidad", text="Cant.")
+        tree_rank.heading("Total", text="Total Vendido")
+        tree_rank.column("Nombre", width=180, anchor="w")
+        tree_rank.column("Tipo", width=80, anchor="center")
+        tree_rank.column("Cantidad", width=60, anchor="center")
+        tree_rank.column("Total", width=100, anchor="center")
+        tree_rank.pack(fill="both", expand=True, padx=5, pady=5)
+
+        tree_rank.tag_configure("serv", background="#EAF2F8", foreground="#1B4F72", font=("Segoe UI", 10, "bold"))
+        tree_rank.tag_configure("prod", background="white", foreground="#2C3E50", font=("Segoe UI", 10))
+
+        cursor.execute("""
+            SELECT dv.codigo_producto, dv.descripcion, SUM(dv.cantidad), SUM(dv.subtotal)
+            FROM detalle_venta dv
+            JOIN ventas v ON dv.venta_id = v.id
+            WHERE date(v.fecha)=?
+            GROUP BY dv.codigo_producto
+            ORDER BY SUM(dv.subtotal) DESC
+            LIMIT 20
+        """, (fecha,))
+        filas_ranking = cursor.fetchall()
+
+        if not filas_ranking:
+            tk.Label(parent, text="Sin ventas registradas en esta fecha.", bg="white", fg="gray", font=("Segoe UI", 9, "italic")).pack(pady=15)
+            return
+
+        for cod, desc, cant_total, sub_total in filas_ranking:
+            nombre = self.resolver_nombre_item(cursor, cod, desc)
+            es_servicio = str(cod).startswith("SERV_")
+            tipo = "Servicio" if es_servicio else "Producto"
+            tree_rank.insert("", "end", values=(nombre, tipo, f"{cant_total:g}", f"${sub_total:,.2f}"), tags=("serv" if es_servicio else "prod",))
+
     def cargar_finanzas(self, fecha=None):
         if not fecha: fecha = datetime.now().strftime("%Y-%m-%d")
         fecha_mx = self.formatear_fecha_mx(fecha)
@@ -140,56 +175,53 @@ class PestanaFinanzas(tk.Frame):
                 c_unit = float(costo) if costo else 0.0
                 utilidad_neta += (float(sub) - (c_unit * float(cant)))
 
-        # Guardamos los datos para la ventana del ticket visual
+        # Guardamos los datos para la ventana del ticket
         self.datos_corte = {
-            "fecha": fecha_mx,
-            "fondo": fondo_fijo,
-            "ingresos_efvo": ingresos_efectivo_total,
-            "retiros": gastos_retiros,
-            "cajon": total_en_cajon,
-            "tarjeta": tarjeta,
-            "trans": trans,
-            "otros": otros,
-            "utilidad": utilidad_neta,
-            "a_retirar": ganancia_a_retirar,
-            "total_ingresado": cochinito_total
+            "fecha": fecha_mx, "fondo": fondo_fijo, "ingresos_efvo": ingresos_efectivo_total,
+            "retiros": gastos_retiros, "cajon": total_en_cajon, "tarjeta": tarjeta,
+            "trans": trans, "otros": otros, "utilidad": utilidad_neta,
+            "a_retirar": ganancia_a_retirar, "total_ingresado": cochinito_total
         }
 
+        # --- REDISEÑO: DASHBOARD FINANCIERO GERENCIAL ---
         f_dia = tk.Frame(self.f_fin_body, bg="#F4F6F7")
         f_dia.pack(fill="x", pady=5)
         
         tk.Label(f_dia, text=f"📊 RESUMEN FINANCIERO DEL {fecha_mx}", font=("Segoe UI", 16, "bold"), bg="#F4F6F7", fg="#2C3E50").pack(pady=(0, 10))
-        f_cards = tk.Frame(f_dia, bg="#F4F6F7"); f_cards.pack()
 
-        def crear_tarjeta(parent, titulo, monto, color_monto, btn_cmd=None, btn_text=""):
-            tarjeta = tk.Frame(parent, bg="white", bd=0, highlightbackground="#D5D8DC", highlightthickness=1, padx=20, pady=10)
-            tk.Label(tarjeta, text=titulo, font=("Segoe UI", 9, "bold"), bg="white", fg="#7f8c8d").pack()
-            tk.Label(tarjeta, text=monto, font=("Segoe UI", 16, "bold"), bg="white", fg=color_monto).pack(pady=(5,0))
-            if btn_cmd: tk.Button(tarjeta, text=btn_text, command=btn_cmd, font=("Segoe UI", 8, "bold"), bg="#f39c12", fg="white", cursor="hand2", relief="flat").pack(pady=(5,0), fill="x")
-            return tarjeta
-
-        crear_tarjeta(f_cards, "FONDO INICIAL", f"${fondo_fijo:,.2f}", "#7f8c8d", btn_cmd=lambda: self.editar_fondo(fecha, fondo_fijo), btn_text="✏️ EDITAR").grid(row=0, column=0, padx=10)
-        crear_tarjeta(f_cards, "VENTAS+ABONOS (EFVO)", f"+${ingresos_efectivo_total:,.2f}", "#27ae60").grid(row=0, column=1, padx=10)
-        crear_tarjeta(f_cards, "RETIROS/GASTOS", f"-${gastos_retiros:,.2f}", "#e74c3c").grid(row=0, column=2, padx=10)
-        crear_tarjeta(f_cards, "EN CAJÓN (FÍSICO)", f"${total_en_cajon:,.2f}", "#2980b9").grid(row=0, column=3, padx=10)
-
-        f_retirar = tk.Frame(f_dia, bg="#F4F6F7"); f_retirar.pack(pady=10)
-        if ganancia_a_retirar > 0: tk.Label(f_retirar, text=f"💰 DINERO A RETIRAR DE CAJA (EFECTIVO): ${ganancia_a_retirar:,.2f}", fg="#c0392b", font=("Segoe UI", 12, "bold"), bg="#F4F6F7").pack()
-        elif ganancia_a_retirar < 0: tk.Label(f_retirar, text=f"⚠️ FALTANTE EN FONDO: ${abs(ganancia_a_retirar):,.2f}", fg="red", font=("Segoe UI", 12, "bold"), bg="#F4F6F7").pack()
-        else: tk.Label(f_retirar, text="✅ CAJA EN CEROS (NO RETIRAR NADA)", fg="gray", font=("Segoe UI", 12, "bold"), bg="#F4F6F7").pack()
-            
-        tk.Label(f_dia, text=f"Ingresos en Banco ➔ TERMINAL (Tarjeta): ${tarjeta:,.2f}  |  TRANSFERENCIA: ${trans:,.2f}  |  OTROS: ${otros:,.2f}", fg="#8e44ad", bg="#F4F6F7", font=("Segoe UI", 11, "bold")).pack(pady=(0, 5))
+        f_tarjetas = tk.Frame(f_dia, bg="#F4F6F7")
+        f_tarjetas.pack(fill="x", pady=5, padx=20)
         
-        f_ganancias = tk.Frame(f_dia, bg="#F4F6F7")
-        f_ganancias.pack(pady=5)
-        tk.Label(f_ganancias, text=f"💰 TOTAL INGRESADO HOY (Efectivo + Banco): ${cochinito_total:,.2f}", fg="#d35400", bg="#F4F6F7", font=("Segoe UI", 14, "bold")).pack(side="left", padx=20)
-        tk.Label(f_ganancias, text=f"📈 UTILIDAD NETA (Ganancia Libre): ${utilidad_neta:,.2f}", fg="#27ae60", bg="#F4F6F7", font=("Segoe UI", 18, "bold")).pack(side="left", padx=20)
+        def crear_tarjeta_dash(parent, titulo, monto_str, color_borde, color_texto):
+            card = tk.Frame(parent, bg="white", highlightbackground=color_borde, highlightthickness=2, bd=0)
+            card.pack(side="left", fill="x", expand=True, padx=10)
+            tk.Label(card, text=titulo, bg="white", fg="#7F8C8D", font=("Segoe UI", 10, "bold")).pack(pady=(15, 5))
+            tk.Label(card, text=monto_str, bg="white", fg=color_texto, font=("Segoe UI", 22, "bold")).pack(pady=(0, 15))
+            return card
 
-        # --- BOTONES DE CORTE Z Y RESUMEN DE PRODUCTOS ---
+        crear_tarjeta_dash(f_tarjetas, "💵 EFECTIVO (EN CAJÓN)", f"${total_en_cajon:,.2f}", "#BDC3C7", "#2C3E50")
+        
+        digitales = tarjeta + trans + otros
+        crear_tarjeta_dash(f_tarjetas, "💳 DIGITALES (BANCO)", f"${digitales:,.2f}", "#BDC3C7", "#8E44AD")
+        
+        crear_tarjeta_dash(f_tarjetas, "💰 TOTAL INGRESADO HOY", f"${cochinito_total:,.2f}", "#3498DB", "#2980B9")
+        
+        crear_tarjeta_dash(f_tarjetas, "📈 UTILIDAD NETA", f"${utilidad_neta:,.2f}", "#2ECC71", "#27AE60")
+
+        # Configuración de Fondo y Retiros
+        f_alertas = tk.Frame(f_dia, bg="#F4F6F7")
+        f_alertas.pack(pady=5)
+        tk.Button(f_alertas, text=f"Fondo Inicial Configurado: ${fondo_fijo:,.2f} ✏️ EDITAR", command=lambda: self.editar_fondo(fecha, fondo_fijo), bg="#F4F6F7", fg="#7f8c8d", font=("Segoe UI", 9, "underline"), relief="flat", cursor="hand2").pack()
+        
+        if ganancia_a_retirar > 0: tk.Label(f_alertas, text=f"💰 DINERO A RETIRAR DE CAJA (EFECTIVO): ${ganancia_a_retirar:,.2f}", fg="#c0392b", font=("Segoe UI", 12, "bold"), bg="#F4F6F7").pack(pady=(5,0))
+        elif ganancia_a_retirar < 0: tk.Label(f_alertas, text=f"⚠️ FALTANTE EN FONDO: ${abs(ganancia_a_retirar):,.2f}", fg="red", font=("Segoe UI", 12, "bold"), bg="#F4F6F7").pack(pady=(5,0))
+        else: tk.Label(f_alertas, text="✅ CAJA EN CEROS (NO RETIRAR NADA)", fg="gray", font=("Segoe UI", 12, "bold"), bg="#F4F6F7").pack(pady=(5,0))
+
+        # Botones de Acción Rediseñados
         f_botones_resumen = tk.Frame(f_dia, bg="#F4F6F7")
-        f_botones_resumen.pack(pady=10)
-        tk.Button(f_botones_resumen, text="📋 VER RESUMEN DE CORTE Z (CIERRE DE DÍA)", bg="#27ae60", fg="white", font=("Segoe UI", 11, "bold"), command=self.ver_corte_z).pack(side="left", padx=5)
-        tk.Button(f_botones_resumen, text="📦 VER PRODUCTOS Y SERVICIOS VENDIDOS HOY", bg="#2980b9", fg="white", font=("Segoe UI", 11, "bold"), command=self.ver_productos_vendidos_hoy).pack(side="left", padx=5)
+        f_botones_resumen.pack(pady=10, fill="x")
+        tk.Button(f_botones_resumen, text="🖨️ IMPRIMIR CORTE Z (CIERRE DE DÍA)", bg="#E67E22", fg="white", font=("Segoe UI", 11, "bold"), padx=15, pady=5, command=self.ver_corte_z).pack(side="left", padx=20, expand=True, anchor="e")
+        tk.Button(f_botones_resumen, text="📋 VER PRODUCTOS VENDIDOS HOY", bg="#34495E", fg="white", font=("Segoe UI", 11, "bold"), padx=15, pady=5, command=self.ver_productos_vendidos_hoy).pack(side="left", padx=20, expand=True, anchor="w")
 
         f_split = tk.Frame(self.f_fin_body, bg="#F4F6F7")
         f_split.pack(fill="both", expand=True, pady=(5, 10))
@@ -199,10 +231,13 @@ class PestanaFinanzas(tk.Frame):
         f_hist = tk.Frame(f_split, bg="white", bd=0, highlightbackground="#D5D8DC", highlightthickness=1)
         f_hist.pack(side="right", fill="both", expand=True, padx=(5, 0))
 
-        self.construir_ranking(f_rank, cursor)
+        self.construir_ranking(f_rank, cursor, fecha)
 
         lbl_hist_head = tk.Label(f_hist, text=f"📜 DETALLES DE MOVIMIENTOS ({fecha_mx})", font=("Segoe UI", 11, "bold"), bg="#34495E", fg="white", pady=8)
         lbl_hist_head.pack(fill="x")
+        
+        # --- AQUÍ PONES EL BOTÓN ANTES DE CREAR LA TABLA ---
+        tk.Button(f_hist, text="❌ CANCELAR VENTA SELECCIONADA", bg="#c0392b", fg="white", font=("Segoe UI", 9, "bold"), command=self.cancelar_venta).pack(side="bottom", fill="x", padx=10, pady=5)
         
         cols = ("ID", "Hora", "Atiende", "Tipo", "Detalle", "Monto")
         self.tree_h = ttk.Treeview(f_hist, columns=cols, show="headings", style="Premium.Treeview")
@@ -241,48 +276,152 @@ class PestanaFinanzas(tk.Frame):
             else: self.tree_h.insert("", "end", values=("CAJA", h, quien, "ABONO", m, f"+${mt:,.2f}"), tags=("abono",))
         
         conn.close()
-        tk.Button(f_hist, text="❌ CANCELAR VENTA SELECCIONADA", bg="#c0392b", fg="white", font=("Segoe UI", 9, "bold"), command=self.cancelar_venta).pack(fill="x", padx=10, pady=5)
 
     def ver_corte_z(self):
-        d = self.datos_corte
-        
-        # Crear ventana emergente estilo Ticket
-        top = tk.Toplevel(self)
-        top.title("Corte Z - Resumen del Día")
-        top.geometry("450x650")
-        top.configure(bg="white")
-        top.grab_set() 
-        
-        tk.Label(top, text="CLÍNICA VETERINARIA\nCORTE DE CAJA Z", font=("Courier", 14, "bold"), bg="white").pack(pady=10)
-        
-        # Diseño limpio y claro
-        ticket = f"Fecha: {d.get('fecha')}\n"
-        ticket += f"Hora : {datetime.now().strftime('%H:%M:%S')}\n"
-        ticket += f"----------------------------------------\n"
-        ticket += f"FONDO INICIAL:             ${d.get('fondo',0):,.2f}\n"
-        ticket += f"VENTAS+ABONOS EFVO:       +${d.get('ingresos_efvo',0):,.2f}\n"
-        ticket += f"RETIROS/GASTOS:           -${d.get('retiros',0):,.2f}\n"
-        ticket += f"----------------------------------------\n"
-        ticket += f"TOTAL EN CAJÓN (FÍSICO):\n"
-        ticket += f"                           ${d.get('cajon',0):,.2f}\n\n"
-        ticket += f"DINERO A RETIRAR (GANANCIA): ${d.get('a_retirar',0):,.2f}\n"
-        ticket += f"----------------------------------------\n"
-        ticket += f"INGRESOS EN BANCO (DIGITALES):\n"
-        ticket += f" TERMINAL (Tarjeta):       ${d.get('tarjeta',0):,.2f}\n"
-        ticket += f" TRANSFERENCIA:            ${d.get('trans',0):,.2f}\n"
-        ticket += f" OTROS:                    ${d.get('otros',0):,.2f}\n"
-        ticket += f"----------------------------------------\n"
-        ticket += f"TOTAL INGRESADO HOY:       ${d.get('total_ingresado',0):,.2f}\n"
-        ticket += f"UTILIDAD NETA (Ganancia):  ${d.get('utilidad',0):,.2f}\n"
-        ticket += f"----------------------------------------\n"
-        ticket += f"         REVISIÓN COMPLETADA            \n"
+        try: fecha_corte = self.combo_fechas.get()
+        except: fecha_corte = datetime.now().strftime("%Y-%m-%d")
+        if not fecha_corte: fecha_corte = datetime.now().strftime("%Y-%m-%d")
 
-        txt_widget = tk.Text(top, font=("Courier", 11), bg="#F9E79F", fg="#2C3E50", relief="flat", padx=20, pady=20)
-        txt_widget.insert("1.0", ticket)
-        txt_widget.config(state="disabled") 
-        txt_widget.pack(fill="both", expand=True, padx=20, pady=10)
+        conn = db.conectar(); cursor = conn.cursor()
+
+        # 1. Agrupar Ventas por Método de Pago
+        cursor.execute("SELECT metodo_pago, SUM(total) FROM ventas WHERE date(fecha)=? GROUP BY metodo_pago", (fecha_corte,))
+        ventas = cursor.fetchall()
+        v_efectivo = 0; v_tarjeta = 0; v_transf = 0; v_otros = 0
+        for metodo, monto in ventas:
+            met = str(metodo).upper()
+            if "EFECTIVO" in met: v_efectivo += monto
+            elif "TARJ" in met: v_tarjeta += monto
+            elif "TRANS" in met: v_transf += monto
+            else: v_otros += monto
+
+        # 2. Desglosar Movimientos Extra (Ingresos y Retiros)
+        cursor.execute("SELECT tipo, motivo, monto FROM movimientos_caja WHERE date(fecha)=?", (fecha_corte,))
+        movimientos = cursor.fetchall()
         
-        tk.Button(top, text="CERRAR VENTANA", bg="#e74c3c", fg="white", font=("Segoe UI", 10, "bold"), command=top.destroy).pack(pady=10)
+        abonos = 0.0; otros_ingresos = 0.0
+        gastos_proveedores = 0.0; devoluciones = 0.0
+
+        for tipo, motivo, monto in movimientos:
+            mot = str(motivo).upper()
+            if tipo == 'INGRESO':
+                if "ABONO" in mot or "LIQUIDACI" in mot: abonos += monto
+                else: otros_ingresos += monto
+            elif tipo == 'RETIRO':
+                if "DEVOLUCI" in mot or "CANCELAD" in mot: devoluciones += monto
+                else: gastos_proveedores += monto # Comida, proveedores, retiros del cajero, etc.
+
+        # 3. Cálculos Finales
+        efectivo_caja_esperado = v_efectivo + abonos + otros_ingresos - gastos_proveedores - devoluciones
+        total_digital = v_tarjeta + v_transf
+        total_ingreso_real_dia = v_efectivo + v_tarjeta + v_transf + abonos + otros_ingresos
+
+        # 4. Construir el Texto del Ticket Térmico
+        t =  "🏥 CLINICA VETERINARIA BEETHOVEN\n"
+        t += "==================================\n"
+        t += "        CORTE DE CAJA Z\n"
+        t += f"Fecha: {fecha_corte}\n"
+        t += f"Hora:  {datetime.now().strftime('%H:%M:%S')}\n"
+        t += "==================================\n"
+        t += "    RESUMEN DE CAJA (EFECTIVO)\n"
+        t += "----------------------------------\n"
+        t += f"(+) Ventas Efvo:   ${v_efectivo:13,.2f}\n"
+        t += f"(+) Abonos Deudas: ${abonos:13,.2f}\n"
+        if otros_ingresos > 0:
+            t += f"(+) Otros Ingresos:${otros_ingresos:13,.2f}\n"
+        t += f"(-) Gastos/Pagos:  ${gastos_proveedores:13,.2f}\n"
+        t += f"(-) Devoluciones:  ${devoluciones:13,.2f}\n"
+        t += "----------------------------------\n"
+        t += f"EFECTIVO EN CAJÓN: ${efectivo_caja_esperado:13,.2f}\n"
+        t += "==================================\n"
+        t += "    INGRESOS DIGITALES (BANCO)\n"
+        t += "----------------------------------\n"
+        t += f"Tarjetas:          ${v_tarjeta:13,.2f}\n"
+        t += f"Transferencias:    ${v_transf:13,.2f}\n"
+        t += "----------------------------------\n"
+        t += f"TOTAL DIGITAL:     ${total_digital:13,.2f}\n"
+        if v_otros > 0:
+            t += f"\n* Fiar/Crédito Hoy: ${v_otros:,.2f}\n"
+        t += "==================================\n"
+        t += f"INGRESO TOTAL DÍA: ${total_ingreso_real_dia:13,.2f}\n"
+        t += "==================================\n\n"
+        
+        t += "      DETALLE DE MOVIMIENTOS\n"
+        t += "----------------------------------\n"
+        
+        # Recopilar la Línea de Tiempo
+        movimientos_dia = []
+        cursor.execute("SELECT fecha, id, total, metodo_pago FROM ventas WHERE date(fecha)=?", (fecha_corte,))
+        for f, vid, tot, met in cursor.fetchall():
+            met_corto = str(met).split()[0][:6] 
+            movimientos_dia.append({'fecha': f, 'desc': f"Venta #{vid} ({met_corto})", 'monto': tot, 'signo': '+'})
+            
+        cursor.execute("SELECT fecha, tipo, motivo, monto FROM movimientos_caja WHERE date(fecha)=?", (fecha_corte,))
+        for f, tipo, motivo, monto in cursor.fetchall():
+            signo = '+' if tipo == 'INGRESO' else '-'
+            movimientos_dia.append({'fecha': f, 'desc': str(motivo), 'monto': monto, 'signo': signo})
+            
+        conn.close()
+
+        # Imprimir Cronológicamente
+        movimientos_dia.sort(key=lambda x: x['fecha'])
+        for m in movimientos_dia:
+            hora = m['fecha'][11:16] if len(m['fecha']) >= 16 else "00:00"
+            desc = m['desc'].ljust(17)[:17] 
+            monto_str = f"{m['signo']}${m['monto']:,.2f}".rjust(9) 
+            t += f"[{hora}] {desc} {monto_str}\n"
+
+        t += "==================================\n"
+        t += "       REVISION COMPLETADA\n\n\n"
+
+        # 5. Interfaz Gráfica (El recibo amarillo)
+        top = tk.Toplevel(self)
+        top.title(f"Corte Z - {fecha_corte}")
+        top.geometry("450x700")
+        top.configure(bg="#F4F6F7")
+        top.grab_set()
+
+        f_papel = tk.Frame(top, bg="#FFF9C4", bd=1, relief="solid")
+        f_papel.pack(fill="both", expand=True, padx=20, pady=15)
+
+        scroll = tk.Scrollbar(f_papel)
+        scroll.pack(side="right", fill="y")
+        
+        txt_widget = tk.Text(f_papel, font=("Courier New", 10, "bold"), bg="#FFF9C4", fg="#333333", bd=0, yscrollcommand=scroll.set, padx=10, pady=10)
+        txt_widget.insert("1.0", t)
+        txt_widget.config(state="disabled")
+        txt_widget.pack(side="left", fill="both", expand=True)
+        scroll.config(command=txt_widget.yview)
+
+        # 6. Exportación
+        def imprimir_corte():
+            try:
+                import os
+                with open("corte_z_temp.txt", "w", encoding="utf-8") as f: f.write(t)
+                os.startfile("corte_z_temp.txt", "print")
+                messagebox.showinfo("OK", "Corte Z enviado a la impresora térmica.", parent=top)
+            except Exception as e:
+                messagebox.showerror("Error", f"No se pudo enviar a la impresora:\n{e}", parent=top)
+
+        def whatsapp_corte():
+            telefono = simpledialog.askstring("WhatsApp", "Número del Administrador a 10 dígitos:", parent=top)
+            if not telefono: return
+            telefono = telefono.replace(" ", "").replace("-", "")
+            if len(telefono) == 10: telefono = "52" + telefono
+
+            from urllib.parse import quote
+            import webbrowser
+            try:
+                texto_wa = f"```{t}```"
+                webbrowser.open(f"https://web.whatsapp.com/send?phone={telefono}&text={quote(texto_wa)}")
+            except:
+                messagebox.showerror("Error", "No se pudo abrir WhatsApp Web.", parent=top)
+
+        f_btns = tk.Frame(top, bg="#F4F6F7")
+        f_btns.pack(fill="x", padx=20, pady=(0, 20))
+
+        tk.Button(f_btns, text="📲 Enviar a WhatsApp", bg="#25D366", fg="white", font=("Segoe UI", 11, "bold"), command=whatsapp_corte, height=2, cursor="hand2").pack(side="left", expand=True, fill="x", padx=(0, 5))
+        tk.Button(f_btns, text="🖨️ Imprimir Ticket", bg="#2980b9", fg="white", font=("Segoe UI", 11, "bold"), command=imprimir_corte, height=2, cursor="hand2").pack(side="left", expand=True, fill="x", padx=(5, 0))
 
     def cancelar_venta(self):
         sel = self.tree_h.selection()
@@ -292,10 +431,18 @@ class PestanaFinanzas(tk.Frame):
         if valores[3] not in ["EFECTIVO", "TARJETA", "TRANSFERENCIA", "CRÉDITO", "OTROS", "SMART POINT"]: 
             return messagebox.showwarning("Aviso", "Solo puede seleccionar ingresos/ventas para cancelar.")
         
-        if not self.verificar_pin(): return
+        # --- EL CANDADO: MOTIVO OBLIGATORIO ---
+        motivo = simpledialog.askstring("Justificar Cancelación", 
+                                        "Escribe el motivo por el cual cancelas esta venta:\n(Este mensaje aparecerá en el reporte del administrador)", 
+                                        parent=self)
+        
+        if not motivo or len(motivo.strip()) < 3:
+            return messagebox.showwarning("Aviso", "Operación abortada. Debes escribir un motivo real para poder cancelar.")
 
-        if messagebox.askyesno("Confirmar Cancelación", "Se anulará el ingreso y los productos regresarán al inventario.\n¿Estás seguro?"):
+        if messagebox.askyesno("Confirmar Cancelación", f"Se anulará el ingreso y los productos regresarán al inventario.\n¿Seguro que deseas cancelar por: '{motivo}'?"):
             conn = db.conectar(); cursor = conn.cursor()
+            
+            # 1. Regresar productos al inventario
             cursor.execute("SELECT codigo_producto, cantidad FROM detalle_venta WHERE venta_id=?", (valores[0],))
             for cod, cant in cursor.fetchall():
                 if not str(cod).startswith("SERV_"):
@@ -303,25 +450,33 @@ class PestanaFinanzas(tk.Frame):
                     lote = cursor.fetchone()
                     if lote: cursor.execute("UPDATE lotes SET cantidad = cantidad + ? WHERE id=?", (cant, lote[0]))
                     else: cursor.execute("INSERT INTO lotes (codigo_producto, cantidad, fecha_caducidad) VALUES (?,?,?)", (cod, cant, "2030-01-01"))
+            
+            # 2. Obtener el monto original para que tu papá sepa de cuánto era la venta borrada
+            monto_cancelado = str(valores[5]).replace('+$', '')
+            
+            # 3. Borrar la venta para limpiar las sumas
             cursor.execute("DELETE FROM detalle_venta WHERE venta_id=?", (valores[0],))
             cursor.execute("DELETE FROM ventas WHERE id=?", (valores[0],))
+            
+            # 4. CREAR EL RASTRO FANTASMA (Monto $0.00 para no afectar la caja, pero con el aviso en rojo)
+            texto_alerta = f"🚨 VENTA CANCELADA (${monto_cancelado}): {motivo.strip()}"
+            cursor.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)", 
+                           (datetime.now().isoformat(), "RETIRO", texto_alerta, 0.00))
+            
             conn.commit(); conn.close()
-            messagebox.showinfo("Éxito", "Venta cancelada."); self.cargar_finanzas(self.combo_fechas.get())
+            messagebox.showinfo("Éxito", "Venta cancelada. Se ha notificado en la bitácora."); self.cargar_finanzas(self.combo_fechas.get())
 
-    # --- VER DETALLES DE UNA VENTA (CON DEVOLUCIÓN DE PRODUCTOS) ---
     def ver_detalles_venta(self, event):
         seleccion = self.tree_h.selection()
         if not seleccion: return
-
         item = self.tree_h.item(seleccion[0])
         valores = item['values']
         tags = item['tags']
 
-        # Solo se pueden ver detalles de VENTAS (no de retiros/abonos de caja)
         if "in" not in tags:
             return messagebox.showwarning("Aviso", "Solo puede ver el detalle de una VENTA.\nLos abonos/retiros no tienen productos asociados.")
 
-        folio_venta = valores[0]  # ID de la venta (columna oculta)
+        folio_venta = valores[0]  
         fecha_mx = self.formatear_fecha_mx(self.combo_fechas.get())
 
         top = tk.Toplevel(self)
@@ -352,94 +507,62 @@ class PestanaFinanzas(tk.Frame):
                 tabla_detalles.insert("", "end", values=(did, nombre, f"{cant:g}", f"${precio_unit:,.2f}", f"${sub:,.2f}"))
             conn.close()
             
-            if not filas:
-                top.after(100, top.destroy)  # si ya no quedan productos, cerramos la ventana
+            if not filas: top.after(100, top.destroy)
 
         def procesar_devolucion():
             sel = tabla_detalles.selection()
             if not sel: return messagebox.showwarning("Aviso", "Seleccione un producto para devolver.", parent=top)
-
             item_sel = tabla_detalles.item(sel[0])['values']
-            id_detalle = item_sel[0]
-            prod_nombre = item_sel[1]
-            
-            cant_actual = float(item_sel[2]) 
+            id_detalle, prod_nombre, cant_actual = item_sel[0], item_sel[1], float(item_sel[2])
             subtotal_actual = float(str(item_sel[4]).replace('$', '').replace(',', ''))
-            precio_unitario = subtotal_actual / cant_actual  # Calculamos el precio real sin redondeos de texto
+            precio_unitario = subtotal_actual / cant_actual 
 
-            # --- LÓGICA DE DEVOLUCIÓN PARCIAL ---
             cant_a_devolver = cant_actual
             if cant_actual > 1:
-                respuesta = simpledialog.askfloat("Devolución Parcial", 
-                                                  f"Se detectaron {cant_actual:g} unidades de '{prod_nombre}'.\n¿Cuántas unidades deseas devolver?", 
-                                                  initialvalue=cant_actual, minvalue=0.1, maxvalue=cant_actual, parent=top)
-                if not respuesta: return # El usuario cerró la ventana o canceló
+                respuesta = simpledialog.askfloat("Devolución Parcial", f"Se detectaron {cant_actual:g} unidades de '{prod_nombre}'.\n¿Cuántas unidades deseas devolver?", initialvalue=cant_actual, minvalue=0.1, maxvalue=cant_actual, parent=top)
+                if not respuesta: return 
                 cant_a_devolver = respuesta
 
             monto_reembolso = cant_a_devolver * precio_unitario
-
-            if not messagebox.askyesno("Confirmar Devolución", f"¿Devolver {cant_a_devolver:g}x {prod_nombre} y reembolsar ${monto_reembolso:,.2f}?", parent=top):
-                return
-
+            if not messagebox.askyesno("Confirmar Devolución", f"¿Devolver {cant_a_devolver:g}x {prod_nombre} y reembolsar ${monto_reembolso:,.2f}?", parent=top): return
             if not self.verificar_pin(): return
 
             conn = db.conectar(); cursor = conn.cursor()
-
-            # Recuperamos el código real del producto para regresarlo al inventario
             cursor.execute("SELECT codigo_producto FROM detalle_venta WHERE id=?", (id_detalle,))
             res_cod = cursor.fetchone()
             cod_real = res_cod[0] if res_cod else None
 
-            # A. Regresar al inventario si es producto (no servicio)
             if cod_real and not str(cod_real).startswith("SERV_"):
                 cursor.execute("SELECT id FROM lotes WHERE codigo_producto=? LIMIT 1", (cod_real,))
                 lote = cursor.fetchone()
-                if lote:
-                    cursor.execute("UPDATE lotes SET cantidad = cantidad + ? WHERE id=?", (cant_a_devolver, lote[0]))
-                else:
-                    cursor.execute("INSERT INTO lotes (codigo_producto, cantidad, fecha_caducidad) VALUES (?,?,?)", (cod_real, cant_a_devolver, "2030-01-01"))
+                if lote: cursor.execute("UPDATE lotes SET cantidad = cantidad + ? WHERE id=?", (cant_a_devolver, lote[0]))
+                else: cursor.execute("INSERT INTO lotes (codigo_producto, cantidad, fecha_caducidad) VALUES (?,?,?)", (cod_real, cant_a_devolver, "2030-01-01"))
 
-            # B. Restar el subtotal devuelto del total de la venta
             cursor.execute("UPDATE ventas SET total = total - ? WHERE id=?", (monto_reembolso, folio_venta))
+            cursor.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)", (datetime.now().isoformat(), "RETIRO", f"DEVOLUCIÓN: {cant_a_devolver:g}x {prod_nombre} (Venta #{folio_venta})", monto_reembolso))
 
-            # C. Registrar el retiro en movimientos_caja
-            cursor.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)",
-                           (datetime.now().isoformat(), "RETIRO", f"DEVOLUCIÓN: {cant_a_devolver:g}x {prod_nombre} (Venta #{folio_venta})", monto_reembolso))
-
-            # D. Actualizar o eliminar el item de detalle_venta
-            if cant_a_devolver == cant_actual:
-                cursor.execute("DELETE FROM detalle_venta WHERE id=?", (id_detalle,))
-            else:
-                cursor.execute("UPDATE detalle_venta SET cantidad = cantidad - ?, subtotal = subtotal - ? WHERE id=?", 
-                               (cant_a_devolver, monto_reembolso, id_detalle))
+            if cant_a_devolver == cant_actual: cursor.execute("DELETE FROM detalle_venta WHERE id=?", (id_detalle,))
+            else: cursor.execute("UPDATE detalle_venta SET cantidad = cantidad - ?, subtotal = subtotal - ? WHERE id=?", (cant_a_devolver, monto_reembolso, id_detalle))
             
-            # Limpieza profunda. Si la venta se quedó sin artículos, borrar el registro huérfano.
             cursor.execute("SELECT COUNT(*) FROM detalle_venta WHERE venta_id=?", (folio_venta,))
-            if cursor.fetchone()[0] == 0:
-                cursor.execute("DELETE FROM ventas WHERE id=?", (folio_venta,))
-
+            if cursor.fetchone()[0] == 0: cursor.execute("DELETE FROM ventas WHERE id=?", (folio_venta,))
             conn.commit(); conn.close()
             
             messagebox.showinfo("Éxito", f"Devolución de {cant_a_devolver:g}x {prod_nombre} procesada.\nSe generó un retiro de ${monto_reembolso:,.2f} en caja.", parent=top)
-            
-            # Refrescar UI general
-            self.cargar_finanzas(self.combo_fechas.get())
-            cargar_detalles()
+            self.cargar_finanzas(self.combo_fechas.get()); cargar_detalles()
 
         tk.Button(top, text="🔄 DEVOLVER PRODUCTO SELECCIONADO", bg="#e74c3c", fg="white", font=("Segoe UI", 11, "bold"), height=2, command=procesar_devolucion).pack(side="bottom", pady=15, fill="x", padx=20)
-        
         tabla_detalles.pack(fill="both", expand=True, padx=15, pady=10)
-        
         cargar_detalles()
 
-    # --- RESUMEN DE PRODUCTOS Y SERVICIOS VENDIDOS EN EL DÍA (CON COSTO/GANANCIA) ---
+    # --- NUEVO: RESUMEN DE PRODUCTOS CON EL NOMBRE DEL VENDEDOR ---
     def ver_productos_vendidos_hoy(self):
         fecha = self.combo_fechas.get() or datetime.now().strftime("%Y-%m-%d")
         fecha_mx = self.formatear_fecha_mx(fecha)
 
         conn = db.conectar(); cursor = conn.cursor()
         cursor.execute("""
-            SELECT dv.codigo_producto, dv.cantidad, dv.subtotal, p.costo_referencia, dv.descripcion
+            SELECT dv.codigo_producto, dv.cantidad, dv.subtotal, p.costo_referencia, dv.descripcion, v.vendedor
             FROM detalle_venta dv
             JOIN ventas v ON dv.venta_id = v.id
             LEFT JOIN productos p ON dv.codigo_producto = p.codigo
@@ -447,19 +570,20 @@ class PestanaFinanzas(tk.Frame):
         """, (fecha,))
         filas = cursor.fetchall()
 
-        # resumen[(nombre, tipo)] = [cantidad_total, subtotal_total, ganancia_total]
         resumen = {}
-        for cod, cant, sub, costo, desc in filas:
+        for cod, cant, sub, costo, desc, vendedor in filas:
             nombre = self.resolver_nombre_item(cursor, cod, desc)
+            vend = vendedor if vendedor else "Gral"
+            
             if str(cod).startswith("SERV_"):
                 tipo = "Servicio"
-                ganancia = float(sub)  # los servicios se consideran 100% ganancia (sin costo de insumo)
+                ganancia = float(sub) 
             else:
                 tipo = "Producto"
                 c_unit = float(costo) if costo else 0.0
                 ganancia = float(sub) - (c_unit * float(cant))
 
-            clave = (nombre, tipo)
+            clave = (vend, nombre, tipo)
             if clave not in resumen: resumen[clave] = [0.0, 0.0, 0.0]
             resumen[clave][0] += float(cant)
             resumen[clave][1] += float(sub)
@@ -468,14 +592,15 @@ class PestanaFinanzas(tk.Frame):
 
         top = tk.Toplevel(self)
         top.title(f"Productos y Servicios Vendidos - {fecha_mx}")
-        top.geometry("700x520")
+        top.geometry("800x520")
         top.configure(bg="#F4F6F7")
         top.grab_set()
 
         tk.Label(top, text=f"📦 PRODUCTOS Y SERVICIOS VENDIDOS EL {fecha_mx}", font=("Segoe UI", 13, "bold"), bg="#F4F6F7", fg="#2C3E50").pack(pady=10)
 
-        cols = ("Nombre", "Tipo", "Cantidad", "Total Generado", "Ganancia")
+        cols = ("Atiende", "Nombre", "Tipo", "Cantidad", "Total Generado", "Ganancia")
         tree = ttk.Treeview(top, columns=cols, show="headings")
+        tree.heading("Atiende", text="Atiende"); tree.column("Atiende", width=100, anchor="center")
         tree.heading("Nombre", text="Nombre"); tree.column("Nombre", width=220, anchor="w")
         tree.heading("Tipo", text="Tipo"); tree.column("Tipo", width=90, anchor="center")
         tree.heading("Cantidad", text="Cantidad"); tree.column("Cantidad", width=80, anchor="center")
@@ -489,13 +614,12 @@ class PestanaFinanzas(tk.Frame):
         total_vendido = 0.0
         total_ganancia = 0.0
 
-        for (nombre, tipo), (cant_total, sub_total, gan_total) in sorted(resumen.items(), key=lambda x: -x[1][1]):
-            tree.insert("", "end", values=(nombre, tipo, f"{cant_total:g}", f"${sub_total:,.2f}", f"${gan_total:,.2f}"), tags=("serv" if tipo == "Servicio" else "prod",))
+        for (vend, nombre, tipo), (cant_total, sub_total, gan_total) in sorted(resumen.items(), key=lambda x: -x[1][1]):
+            tree.insert("", "end", values=(vend, nombre, tipo, f"{cant_total:g}", f"${sub_total:,.2f}", f"${gan_total:,.2f}"), tags=("serv" if tipo == "Servicio" else "prod",))
             total_vendido += sub_total
             total_ganancia += gan_total
 
-        if not resumen:
-            tk.Label(top, text="No hay productos ni servicios vendidos en esta fecha.", bg="#F4F6F7", fg="gray", font=("Segoe UI", 10, "italic")).pack(pady=20)
+        if not resumen: tk.Label(top, text="No hay productos ni servicios vendidos en esta fecha.", bg="#F4F6F7", fg="gray", font=("Segoe UI", 10, "italic")).pack(pady=20)
         else:
             f_totales = tk.Frame(top, bg="#F4F6F7"); f_totales.pack(pady=5)
             tk.Label(f_totales, text=f"TOTAL VENDIDO: ${total_vendido:,.2f}", font=("Segoe UI", 11, "bold"), fg="#d35400", bg="#F4F6F7").pack(side="left", padx=15)
@@ -503,121 +627,180 @@ class PestanaFinanzas(tk.Frame):
 
         tk.Button(top, text="CERRAR", bg="#7f8c8d", fg="white", font=("Segoe UI", 10, "bold"), command=top.destroy).pack(pady=10)
 
-    # --- CONTROL DE CUENTAS POR COBRAR (DEUDORES) ---
     def abrir_cuentas_cobrar(self):
-        top = tk.Toplevel(self.winfo_toplevel()); top.title("Control de Cuentas por Cobrar"); top.geometry("850x550")
-        top.configure(bg="#F4F6F7"); top.grab_set()
-        
-        tk.Label(top, text="📒 DEUDORES Y ABONOS (CUENTAS POR COBRAR)", font=("Segoe UI", 14, "bold"), bg="#F4F6F7", fg="#2C3E50").pack(pady=10)
+        # 1. Asegurar tabla de historial de abonos
+        conn = db.conectar(); cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS abonos_clientes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nota_id INTEGER,
+                fecha TEXT,
+                monto REAL,
+                cajero TEXT
+            )
+        """)
+        conn.commit(); conn.close()
 
-        f_reg = tk.Frame(top, bg="#ecf0f1", pady=10, padx=10, bd=1, relief="solid")
-        f_reg.pack(fill="x", padx=15, pady=5)
-        
-        tk.Label(f_reg, text="➕ REGISTRAR DEUDA MANUALMENTE (Si no pasó por la Caja):", font=("Segoe UI", 10, "bold"), bg="#ecf0f1").pack(anchor="w", pady=(0, 5))
-        
-        f_inputs = tk.Frame(f_reg, bg="#ecf0f1")
-        f_inputs.pack(fill="x")
-        
-        tk.Label(f_inputs, text="Cliente:", bg="#ecf0f1", font=("Segoe UI", 9)).pack(side="left")
-        e_cliente = ttk.Entry(f_inputs, width=25, font=("Segoe UI", 10)); e_cliente.pack(side="left", padx=5)
-        
-        tk.Label(f_inputs, text="Detalle/Motivo:", bg="#ecf0f1", font=("Segoe UI", 9)).pack(side="left")
-        e_detalle = ttk.Entry(f_inputs, width=30, font=("Segoe UI", 10)); e_detalle.pack(side="left", padx=5)
-        
-        tk.Label(f_inputs, text="Monto a deber ($):", bg="#ecf0f1", font=("Segoe UI", 9)).pack(side="left")
-        e_monto = ttk.Entry(f_inputs, width=10, font=("Segoe UI", 10)); e_monto.pack(side="left", padx=5)
+        top = tk.Toplevel(self)
+        top.title("Estado de Cuenta y Créditos")
+        top.geometry("1000x600")
+        top.configure(bg="#F4F6F7")
+        top.grab_set()
 
-        def registrar_deuda_manual():
-            cli = e_cliente.get().strip()
-            det = e_detalle.get().strip()
-            try: m = float(e_monto.get())
-            except: return messagebox.showwarning("Error", "El monto debe ser un número (Ej: 200.50).", parent=top)
-            
-            if not cli or m <= 0: return messagebox.showwarning("Error", "El nombre del cliente y el monto son obligatorios.", parent=top)
-            
-            if not self.verificar_pin(): return
-            
-            conn = db.conectar(); cursor = conn.cursor()
-            cursor.execute("INSERT INTO notas_clientes (cliente, fecha, concepto, monto, estado) VALUES (?,?,?,?,?)",
-                           (cli.upper(), datetime.now().strftime("%d/%m/%Y"), det, m, "PENDIENTE"))
-            conn.commit(); conn.close()
-            
-            messagebox.showinfo("Guardado", f"Deuda de {cli.upper()} guardada correctamente.", parent=top)
-            e_cliente.delete(0, tk.END); e_detalle.delete(0, tk.END); e_monto.delete(0, tk.END)
-            cargar_deudas()
+        tk.Label(top, text="💰 CONTROL DE CRÉDITOS Y ABONOS", font=("Segoe UI", 16, "bold"), bg="#27ae60", fg="white", anchor="w", padx=15, pady=8).pack(fill="x")
 
-        tk.Button(f_inputs, text="AGREGAR DEUDA", bg="#e67e22", fg="white", font=("Segoe UI", 9, "bold"), command=registrar_deuda_manual).pack(side="left", padx=10)
+        f_split = tk.Frame(top, bg="#F4F6F7")
+        f_split.pack(fill="both", expand=True, padx=10, pady=10)
 
-        cols = ("ID", "Cliente", "Fecha", "Detalle", "Deuda Restante", "Estado")
-        tree_cred = ttk.Treeview(top, columns=cols, show="headings", height=10)
-        for c, w in zip(cols, [40, 200, 80, 220, 100, 100]):
-            tree_cred.heading(c, text=c); tree_cred.column(c, width=w, anchor="w" if w>100 else "center")
-        tree_cred.pack(fill="both", expand=True, padx=15, pady=10)
+        # ================= PANEL IZQUIERDO (Lista de Deudores) =================
+        f_izq = tk.Frame(f_split, bg="white", highlightbackground="#bdc3c7", highlightthickness=1)
+        f_izq.pack(side="left", fill="both", expand=True, padx=(0, 5))
+
+        f_busqueda = tk.Frame(f_izq, bg="white")
+        f_busqueda.pack(fill="x", padx=10, pady=10)
+        tk.Label(f_busqueda, text="🔍 Buscar Cliente:", font=("Segoe UI", 10, "bold"), bg="white", fg="#7f8c8d").pack(anchor="w")
+        e_buscar_cliente = ttk.Entry(f_busqueda, font=("Segoe UI", 12))
+        e_buscar_cliente.pack(fill="x", pady=(2, 5))
+
+        cols_cli = ("Cliente", "Deuda Total")
+        tree_clientes = ttk.Treeview(f_izq, columns=cols_cli, show="headings", style="Premium.Treeview")
+        tree_clientes.heading("Cliente", text="Nombre del Cliente")
+        tree_clientes.heading("Deuda Total", text="Deuda Total")
+        tree_clientes.column("Cliente", width=200, anchor="w")
+        tree_clientes.column("Deuda Total", width=100, anchor="e")
+        tree_clientes.pack(fill="both", expand=True, padx=10, pady=5)
+
+        # ================= PANEL DERECHO (Detalle y Abonos) =================
+        f_der = tk.Frame(f_split, bg="white", highlightbackground="#bdc3c7", highlightthickness=1)
+        f_der.pack(side="right", fill="both", expand=True, padx=(5, 0))
+
+        # Encabezado del Estado de Cuenta
+        f_info = tk.Frame(f_der, bg="#ecf0f1", padx=15, pady=15)
+        f_info.pack(fill="x")
         
-        tree_cred.tag_configure("PENDIENTE", background="#fdadad", foreground="#7c0000")
-        tree_cred.tag_configure("PAGADO", background="#d4efdf", foreground="#196f3d")
+        lbl_cliente_nombre = tk.Label(f_info, text="Seleccione un cliente...", font=("Segoe UI", 14, "bold"), bg="#ecf0f1", fg="#2c3e50")
+        lbl_cliente_nombre.pack(anchor="w")
+        
+        f_saldos = tk.Frame(f_info, bg="#ecf0f1")
+        f_saldos.pack(fill="x", pady=(10, 0))
+        tk.Label(f_saldos, text="Saldo Actual:", font=("Segoe UI", 12, "bold"), bg="#ecf0f1", fg="#7f8c8d").pack(side="left")
+        lbl_saldo_actual = tk.Label(f_saldos, text="$0.00", font=("Segoe UI", 16, "bold"), bg="#ecf0f1", fg="#c0392b")
+        lbl_saldo_actual.pack(side="left", padx=10)
 
-        def cargar_deudas():
-            tree_cred.delete(*tree_cred.get_children())
-            conn = db.conectar(); cursor = conn.cursor()
-            cursor.execute("SELECT id, cliente, fecha, concepto, monto, estado FROM notas_clientes ORDER BY id DESC")
-            for r in cursor.fetchall(): tree_cred.insert("", "end", values=(r[0], r[1], r[2], r[3], f"${r[4]:,.2f}", r[5]), tags=(r[5],))
-            conn.close()
+        # Tabla de Deudas Específicas
+        tk.Label(f_der, text="Documentos Pendientes:", font=("Segoe UI", 10, "bold"), bg="white", fg="#7f8c8d").pack(anchor="w", padx=15, pady=(10, 0))
+        cols_det = ("ID", "Fecha", "Concepto", "Resta")
+        tree_detalles = ttk.Treeview(f_der, columns=cols_det, show="headings")
+        tree_detalles.heading("ID", text="Folio")
+        tree_detalles.heading("Fecha", text="Fecha")
+        tree_detalles.heading("Concepto", text="Concepto / Detalles")
+        tree_detalles.heading("Resta", text="Resta")
+        tree_detalles.column("ID", width=50, anchor="center")
+        tree_detalles.column("Fecha", width=80, anchor="center")
+        tree_detalles.column("Concepto", width=250, anchor="w")
+        tree_detalles.column("Resta", width=80, anchor="e")
+        tree_detalles.pack(fill="both", expand=True, padx=15, pady=5)
+
+        # ================= FOOTER DE ACCIONES =================
+        f_footer_der = tk.Frame(f_der, bg="#e0e0e0", bd=1, relief="solid")
+        f_footer_der.pack(fill="x", side="bottom", pady=10, padx=10)
+
+        cliente_seleccionado = {"nombre": "", "saldo": 0}
 
         def registrar_abono():
-            sel = tree_cred.selection()
-            if not sel: return messagebox.showwarning("Atención", "Seleccione a un cliente de la lista de arriba para registrar su abono.", parent=top)
-            vals = tree_cred.item(sel[0])["values"]
-            nid, nom, deuda = vals[0], vals[1], float(vals[4].replace('$', '').replace(',', ''))
+            sel = tree_detalles.selection()
+            if not sel: return messagebox.showwarning("Aviso", "Seleccione una deuda de la tabla para abonar.", parent=top)
             
-            if deuda <= 0: return messagebox.showinfo("Info", "Esta cuenta ya está liquidada.", parent=top)
+            val = tree_detalles.item(sel[0])["values"]
+            id_nota = val[0]; concepto = val[2]
+            resta_actual = float(str(val[3]).replace("$", "").replace(",", ""))
             
-            abono = simpledialog.askfloat("Registrar Abono", f"Deuda actual de {nom}: ${deuda:.2f}\n\n¿Cuánto dinero en EFECTIVO está abonando hoy el cliente?", minvalue=1, maxvalue=deuda, parent=top)
-            if not abono: return
+            monto_abono = simpledialog.askfloat("Registrar Abono", f"Deuda: {concepto}\nResta: ${resta_actual:,.2f}\n\n¿Cuánto dinero está entregando el cliente HOY?", minvalue=0.1, maxvalue=resta_actual, parent=top)
+            if not monto_abono: return
             
-            nueva_deuda = deuda - abono
-            nuevo_estado = 'PAGADO' if nueva_deuda <= 0 else 'PENDIENTE'
-            fecha_hoy_txt = datetime.now().strftime("%d/%m/%y")
+            conn2 = db.conectar(); cursor2 = conn2.cursor()
             
-            conn = db.conectar(); cursor = conn.cursor()
+            # 1. Registrar el movimiento en caja para evitar robos
+            motivo_caja = f"ABONO de {cliente_seleccionado['nombre']} (Folio {id_nota})"
+            cursor2.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)", (datetime.now().isoformat(), "INGRESO", motivo_caja, monto_abono))
             
-            cursor.execute("UPDATE notas_clientes SET monto=?, estado=?, concepto = concepto || ? WHERE id=?", 
-                           (nueva_deuda, nuevo_estado, f" | Abono ${abono} ({fecha_hoy_txt})", nid))
-                           
-            cursor.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)", 
-                           (datetime.now().isoformat(), "INGRESO", f"ABONO de {nom}", abono))
-                           
-            conn.commit(); conn.close()
-            messagebox.showinfo("Éxito", f"Abono de ${abono} registrado.\nEse dinero ya se sumó a las ganancias en efectivo del corte de hoy.", parent=top)
-            cargar_deudas(); self.cargar_finanzas(self.combo_fechas.get())
+            # 2. Registrar en historial de abonos
+            cursor2.execute("INSERT INTO abonos_clientes (nota_id, fecha, monto, cajero) VALUES (?,?,?,?)", (id_nota, datetime.now().isoformat(), monto_abono, "Caja General"))
+            
+            # 3. Actualizar la deuda
+            nuevo_saldo = resta_actual - monto_abono
+            if nuevo_saldo <= 0.01:
+                cursor2.execute("UPDATE notas_clientes SET monto=0, estado='LIQUIDADO' WHERE id=?", (id_nota,))
+                msg = f"¡Deuda liquidada por completo!\nSe ingresaron ${monto_abono:,.2f} a la caja."
+            else:
+                cursor2.execute("UPDATE notas_clientes SET monto=? WHERE id=?", (nuevo_saldo, id_nota))
+                msg = f"Abono registrado exitosamente.\nSe ingresaron ${monto_abono:,.2f} a la caja.\nRestante: ${nuevo_saldo:,.2f}"
+                
+            conn2.commit(); conn2.close()
+            messagebox.showinfo("Éxito", msg, parent=top)
+            cargar_clientes(); mostrar_detalle(None)
 
-        f_btns = tk.Frame(top, bg="#F4F6F7"); f_btns.pack(fill="x", padx=15, pady=10)
-        tk.Button(f_btns, text="💵 REGISTRAR ABONO PARCIAL O PAGO TOTAL", bg="#2980b9", fg="white", font=("Segoe UI", 10, "bold"), command=registrar_abono, height=2).pack(side="right")
-        
-        cargar_deudas()
+        def liquidar_todo():
+            if not cliente_seleccionado["nombre"]: return
+            saldo_total = cliente_seleccionado["saldo"]
+            if saldo_total <= 0: return
+            
+            if messagebox.askyesno("Liquidar Adeudo", f"¿El cliente {cliente_seleccionado['nombre']} va a pagar la totalidad de su deuda (${saldo_total:,.2f}) en este momento?", parent=top):
+                conn3 = db.conectar(); cursor3 = conn3.cursor()
+                
+                # Ingreso de caja global
+                cursor3.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)", (datetime.now().isoformat(), "INGRESO", f"LIQUIDACIÓN TOTAL de {cliente_seleccionado['nombre']}", saldo_total))
+                
+                # Marcar todas las notas como liquidadas
+                cursor3.execute("UPDATE notas_clientes SET monto=0, estado='LIQUIDADO' WHERE cliente=? AND estado='PENDIENTE'", (cliente_seleccionado["nombre"],))
+                
+                conn3.commit(); conn3.close()
+                messagebox.showinfo("Éxito", f"Se liquidó la deuda total.\nSe ingresaron ${saldo_total:,.2f} a la caja chica.", parent=top)
+                cargar_clientes(); mostrar_detalle(None)
 
-    def construir_ranking(self, frame, cursor):
-        lbl_rank_head = tk.Label(frame, text="🏆 RANKING MENSUAL", font=("Segoe UI", 11, "bold"), bg="#34495E", fg="white", pady=8)
-        lbl_rank_head.pack(fill="x")
-        
-        hoy = datetime.now()
-        ini_str = hoy.replace(day=1).strftime("%Y-%m-%d")
-        ultimo_dia = calendar.monthrange(hoy.year, hoy.month)[1]
-        fin_str = hoy.replace(day=ultimo_dia).strftime("%Y-%m-%d")
-        
-        meses_es = ["", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
-        tk.Label(frame, text=f"Ventas de {meses_es[hoy.month]} {hoy.year}", font=("Segoe UI", 9, "bold"), fg="#7F8C8D", bg="white").pack(pady=5)
+        tk.Button(f_footer_der, text="💵 Registrar Abono (Parcial)", bg="#f39c12", fg="white", font=("Segoe UI", 10, "bold"), command=registrar_abono, height=2).pack(side="left", expand=True, fill="x", padx=5, pady=5)
+        tk.Button(f_footer_der, text="✅ Liquidar Adeudo Total", bg="#27ae60", fg="white", font=("Segoe UI", 10, "bold"), command=liquidar_todo, height=2).pack(side="left", expand=True, fill="x", padx=5, pady=5)
 
-        cols = ("Atiende", "Ventas", "Total Generado")
-        tree = ttk.Treeview(frame, columns=cols, show="headings")
-        for c in cols: tree.heading(c, text=c); tree.column(c, anchor="center")
-        tree.pack(fill="both", expand=True, padx=5, pady=5)
-        
-        tree.tag_configure("win", background="#FCF3CF", foreground="#9C640C", font=("Segoe UI", 10, "bold"))
-        tree.tag_configure("normal", background="white", foreground="#2C3E50", font=("Segoe UI", 10))
+        # ================= LÓGICA =================
+        def cargar_clientes(event=None):
+            tree_clientes.delete(*tree_clientes.get_children())
+            busqueda = e_buscar_cliente.get().strip()
+            
+            conn1 = db.conectar(); cursor1 = conn1.cursor()
+            sql = "SELECT cliente, SUM(monto) FROM notas_clientes WHERE estado='PENDIENTE' "
+            params = []
+            if busqueda:
+                sql += " AND cliente LIKE ? "
+                params.append(f"%{busqueda}%")
+            sql += " GROUP BY cliente HAVING SUM(monto) > 0 ORDER BY cliente ASC"
+            
+            cursor1.execute(sql, tuple(params))
+            for r in cursor1.fetchall(): tree_clientes.insert("", "end", values=(r[0], f"${r[1]:,.2f}"))
+            conn1.close()
 
-        cursor.execute("SELECT vendedor, COUNT(*), SUM(total) FROM ventas WHERE date(fecha) >= ? AND date(fecha) <= ? GROUP BY vendedor ORDER BY SUM(total) DESC", (ini_str, fin_str))
-        rank = 1
-        for row in cursor.fetchall():
-            tree.insert("", "end", values=(row[0] or "Gral", row[1], f"${row[2]:,.2f}"), tags=("win" if rank==1 else "normal",))
-            rank += 1
+        def mostrar_detalle(event):
+            sel = tree_clientes.selection()
+            if not sel:
+                lbl_cliente_nombre.config(text="Seleccione un cliente..."); lbl_saldo_actual.config(text="$0.00")
+                tree_detalles.delete(*tree_detalles.get_children())
+                cliente_seleccionado.update({"nombre": "", "saldo": 0})
+                return
+                
+            cliente = tree_clientes.item(sel[0])["values"][0]
+            saldo_str = tree_clientes.item(sel[0])["values"][1]
+            
+            cliente_seleccionado.update({"nombre": cliente, "saldo": float(saldo_str.replace("$", "").replace(",", ""))})
+            lbl_cliente_nombre.config(text=f"ESTADO DE CUENTA: {cliente}")
+            lbl_saldo_actual.config(text=saldo_str)
+            
+            tree_detalles.delete(*tree_detalles.get_children())
+            conn_det = db.conectar(); cursor_det = conn_det.cursor()
+            cursor_det.execute("SELECT id, fecha, concepto, monto FROM notas_clientes WHERE cliente=? AND estado='PENDIENTE' ORDER BY fecha DESC", (cliente,))
+            for r in cursor_det.fetchall():
+                tree_detalles.insert("", "end", values=(r[0], r[1], r[2], f"${r[3]:,.2f}"))
+            conn_det.close()
+
+        e_buscar_cliente.bind("<KeyRelease>", cargar_clientes)
+        tree_clientes.bind("<<TreeviewSelect>>", mostrar_detalle)
+        
+        cargar_clientes()

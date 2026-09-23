@@ -469,7 +469,8 @@ class PestanaCaja(tk.Frame):
     def abrir_ventas_del_dia(self):
         top = tk.Toplevel(self)
         top.title("Auditoría y Historial de Tickets")
-        top.geometry("1000x600")
+        top.geometry("1000x700")
+        top.minsize(900, 620)
         top.configure(bg="#F4F6F7")
         top.grab_set()
 
@@ -522,11 +523,14 @@ class PestanaCaja(tk.Frame):
         lbl_fecha_hora = tk.Label(f_info, text="Fecha: --", font=("Segoe UI", 10), bg="#ecf0f1", fg="#34495e"); lbl_fecha_hora.pack(anchor="w")
 
         cols_det = ("Cant", "Descripción", "Importe")
-        tree_detalles = ttk.Treeview(f_der, columns=cols_det, show="headings")
+        tree_detalles = ttk.Treeview(f_der, columns=cols_det, show="headings", height=6)
         tree_detalles.heading("Cant", text="Cant"); tree_detalles.column("Cant", width=50, anchor="center")
         tree_detalles.heading("Descripción", text="Descripción"); tree_detalles.column("Descripción", width=250, anchor="w")
         tree_detalles.heading("Importe", text="Importe"); tree_detalles.column("Importe", width=80, anchor="e")
-        tree_detalles.pack(fill="both", expand=True, padx=15, pady=10)
+        # NOTA: el .pack() de este Treeview se hace MÁS ABAJO, después de
+        # empaquetar el footer (f_der_bottom). Así el footer con los botones
+        # de cancelación siempre reserva su espacio primero y nunca queda
+        # oculto fuera de la ventana, sin importar el tamaño de la lista.
 
         # FOOTER DERECHO
         f_der_bottom = tk.Frame(f_der, bg="#e0e0e0", bd=1, relief="solid")
@@ -547,99 +551,271 @@ class PestanaCaja(tk.Frame):
         f_botones_ticket = tk.Frame(f_der_bottom, bg="#e0e0e0", pady=10)
         f_botones_ticket.pack(fill="x", padx=5)
 
+        # Ahora que el footer (totales + botones) ya reservó su espacio,
+        # empaquetamos la tabla de detalles para que ocupe lo que sobra.
+        tree_detalles.pack(fill="both", expand=True, padx=15, pady=10)
+
         # ================= LÓGICA Y EVENTOS =================
         ticket_seleccionado = {}
 
         def cargar_tickets(event=None):
+
             tree_tickets.delete(*tree_tickets.get_children())
+
             fecha_sel = combo_fecha_tickets.get(); busqueda = e_buscar_ticket.get().strip()
+
             conn2 = db.conectar(); cursor2 = conn2.cursor()
-            
+
+           
+
             sql = "SELECT v.id, SUM(d.cantidad), time(v.fecha), v.total, v.metodo_pago FROM ventas v LEFT JOIN detalle_venta d ON v.id = d.venta_id WHERE date(v.fecha)=?"
+
             params = [fecha_sel]
-            
-            if busqueda: 
+
+           
+
+            if busqueda:
+
                 sql += " AND (v.id LIKE ? OR v.vendedor LIKE ? OR v.metodo_pago LIKE ? OR d.descripcion LIKE ?)"
+
                 termino = f"%{busqueda}%"; params.extend([termino, termino, termino, termino])
-                
+
+               
+
             sql += " GROUP BY v.id ORDER BY v.id DESC"
+
             cursor2.execute(sql, tuple(params))
-            
-            for r in cursor2.fetchall(): 
+
+           
+
+            for r in cursor2.fetchall():
+
                 pago_corto = str(r[4]).split()[0] if r[4] else "N/A"
+
                 tree_tickets.insert("", "end", values=(r[0], f"{r[1]:g}" if r[1] else "0", r[2], f"${r[3]:,.2f}", pago_corto))
+
             conn2.close()
 
+
+
         def mostrar_detalle(event):
+
             sel = tree_tickets.selection()
+
             if not sel: return
+
             folio = tree_tickets.item(sel[0])["values"][0]
-            
+
+           
+
             conn3 = db.conectar(); cursor3 = conn3.cursor()
+
             cursor3.execute("SELECT datetime(fecha), vendedor, metodo_pago, total FROM ventas WHERE id=?", (folio,))
+
             vinfo = cursor3.fetchone()
+
             if not vinfo: conn3.close(); return
-            
+
+           
+
             lbl_ticket_title.config(text=f"Ticket #{folio}"); lbl_cajero.config(text=f"Cajero: {vinfo[1] or 'General'}")
+
             lbl_fecha_hora.config(text=f"{vinfo[0]}")
+
             lbl_total_ticket.config(text=f"${vinfo[3]:,.2f}"); lbl_pago_con.config(text=f"{vinfo[2]}")
 
+
+
             tree_detalles.delete(*tree_detalles.get_children())
+
             cursor3.execute("SELECT cantidad, descripcion, subtotal, codigo_producto, precio_unitario FROM detalle_venta WHERE venta_id=?", (folio,))
-            
+
+           
+
             items_lista = []
+
             for cant, desc, sub, cod, pu in cursor3.fetchall():
+
                 if not desc:
+
                     cursor3.execute("SELECT nombre FROM productos WHERE codigo=?", (cod,))
+
                     p = cursor3.fetchone()
+
                     desc = p[0] if p else "Servicio/Eliminado"
+
                 tree_detalles.insert("", "end", values=(f"{cant:g}", desc, f"${sub:,.2f}"))
+
                 items_lista.append({"nombre": desc, "cantidad": cant, "subtotal": sub, "precio": pu if pu else (sub/cant if cant else 0)})
 
+
+
             ticket_seleccionado.clear()
+
             ticket_seleccionado.update({"folio": folio, "total": vinfo[3], "metodo": vinfo[2], "items": items_lista})
+
             conn3.close()
 
+
+
         def imprimir_copia_ticket():
+
             if not ticket_seleccionado: return messagebox.showwarning("Aviso", "Seleccione un ticket.", parent=top)
+
             self.imprimir_ticket_fisico(ticket_seleccionado["folio"], ticket_seleccionado["total"], ticket_seleccionado["items"])
+
             messagebox.showinfo("Imprimiendo", "Copia enviada a la impresora.", parent=top)
 
+
+
         def cancelar_ticket_desde_caja():
+
             if not ticket_seleccionado: return messagebox.showwarning("Aviso", "Seleccione un ticket para cancelar.", parent=top)
+
             folio = ticket_seleccionado["folio"]
-            
-            if not self.verificar_pin(): return 
+
+           
+
+            if not self.verificar_pin(): return
+
             motivo = simpledialog.askstring("Justificar", "Motivo de la cancelación de este ticket:", parent=top)
+
             if not motivo: return
-            
+
+           
+
             if messagebox.askyesno("Confirmar", f"¿Seguro que desea cancelar la venta #{folio}?\nLos productos volverán al inventario.", parent=top):
+
                 conn4 = db.conectar(); cursor4 = conn4.cursor()
+
                 cursor4.execute("SELECT codigo_producto, cantidad FROM detalle_venta WHERE venta_id=?", (folio,))
+
                 for cod, cant in cursor4.fetchall():
+
                     if not str(cod).startswith("SERV_"):
+
                         cursor4.execute("SELECT id FROM lotes WHERE codigo_producto=? LIMIT 1", (cod,))
+
                         lote = cursor4.fetchone()
+
                         if lote: cursor4.execute("UPDATE lotes SET cantidad = cantidad + ? WHERE id=?", (cant, lote[0]))
+
                         else: cursor4.execute("INSERT INTO lotes (codigo_producto, cantidad, fecha_caducidad) VALUES (?,?,?)", (cod, cant, "2030-01-01"))
-                
+
+               
+
                 cursor4.execute("DELETE FROM detalle_venta WHERE venta_id=?", (folio,))
+
                 cursor4.execute("DELETE FROM ventas WHERE id=?", (folio,))
+
                 texto_alerta = f"🚨 VENTA CANCELADA (${ticket_seleccionado['total']:,.2f}): {motivo.strip()}"
+
                 cursor4.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)", (datetime.now().isoformat(), "RETIRO", texto_alerta, 0.00))
+
                 conn4.commit(); conn4.close()
-                
+
+               
+
                 messagebox.showinfo("Cancelado", "Ticket cancelado. Reflejado en Corte Z.", parent=top)
-                
+
+               
+
                 lbl_ticket_title.config(text="Ticket --"); lbl_cajero.config(text="Cajero: --"); lbl_fecha_hora.config(text="Fecha: --")
+
                 lbl_total_ticket.config(text="$0.00"); lbl_pago_con.config(text="--")
+
                 tree_detalles.delete(*tree_detalles.get_children()); ticket_seleccionado.clear()
+
                 cargar_tickets()
 
+
+
+        def cancelar_ticket_empleado():
+            """
+            Requerimiento 1: Cancelación operativa para empleados.
+            Usa un PIN operativo (no el PIN de administrador) y siempre exige
+            un motivo antes de revertir la venta e insertar el retiro en caja.
+            """
+            if not ticket_seleccionado:
+                return messagebox.showwarning("Aviso", "Seleccione un ticket para cancelar.", parent=top)
+
+            folio = ticket_seleccionado["folio"]
+
+            pin_empleado = simpledialog.askstring(
+                "Cancelación de Empleado",
+                "Ingrese el PIN de devolución/cancelación:",
+                show='*', parent=top
+            )
+            if pin_empleado is None:
+                return
+            if pin_empleado.strip() != "0000":
+                return messagebox.showerror("Acceso Denegado", "El PIN ingresado es incorrecto.", parent=top)
+
+            motivo = simpledialog.askstring(
+                "Justificar",
+                "Motivo de la cancelación de este ticket:",
+                parent=top
+            )
+            if not motivo or not motivo.strip():
+                return messagebox.showwarning("Aviso", "Debe escribir un motivo para cancelar.", parent=top)
+
+            if not messagebox.askyesno(
+                "Confirmar",
+                f"¿Seguro que desea cancelar la venta #{folio}?\nLos productos volverán al inventario.",
+                parent=top
+            ):
+                return
+
+            conn5 = db.conectar(); cursor5 = conn5.cursor()
+
+            # Regresar artículos al stock (tabla lotes)
+            cursor5.execute("SELECT codigo_producto, cantidad FROM detalle_venta WHERE venta_id=?", (folio,))
+            for cod, cant in cursor5.fetchall():
+                if not str(cod).startswith("SERV_"):
+                    cursor5.execute("SELECT id FROM lotes WHERE codigo_producto=? LIMIT 1", (cod,))
+                    lote = cursor5.fetchone()
+                    if lote:
+                        cursor5.execute("UPDATE lotes SET cantidad = cantidad + ? WHERE id=?", (cant, lote[0]))
+                    else:
+                        cursor5.execute(
+                            "INSERT INTO lotes (codigo_producto, cantidad, fecha_caducidad) VALUES (?,?,?)",
+                            (cod, cant, "2030-01-01")
+                        )
+
+            cursor5.execute("DELETE FROM detalle_venta WHERE venta_id=?", (folio,))
+            cursor5.execute("DELETE FROM ventas WHERE id=?", (folio,))
+
+            # Registrar el movimiento en caja para que se refleje en Finanzas
+            texto_alerta = f"🚨 VENTA CANCELADA POR EMPLEADO (${ticket_seleccionado['total']:,.2f}): {motivo.strip()}"
+            cursor5.execute(
+                "INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)",
+                (datetime.now().isoformat(), "RETIRO", texto_alerta, 0.00)
+            )
+
+            conn5.commit(); conn5.close()
+
+            messagebox.showinfo("Cancelado", "Ticket cancelado por el empleado. Reflejado en Finanzas.", parent=top)
+
+            lbl_ticket_title.config(text="Ticket --"); lbl_cajero.config(text="Cajero: --"); lbl_fecha_hora.config(text="Fecha: --")
+            lbl_total_ticket.config(text="$0.00"); lbl_pago_con.config(text="--")
+            tree_detalles.delete(*tree_detalles.get_children()); ticket_seleccionado.clear()
+
+            cargar_tickets()
+
+
+
         tk.Button(f_botones_ticket, text="🔒 Cancelar Venta Completa", bg="#c0392b", fg="white", font=("Segoe UI", 10, "bold"), command=cancelar_ticket_desde_caja, cursor="hand2", height=2).pack(side="left", expand=True, fill="x", padx=(10, 5))
+
+        tk.Button(f_botones_ticket, text="👤 Cancelar Venta (Empleado)", bg="#e67e22", fg="white", font=("Segoe UI", 10, "bold"), command=cancelar_ticket_empleado, cursor="hand2", height=2).pack(side="left", expand=True, fill="x", padx=5)
+
         tk.Button(f_botones_ticket, text="🖨️ Imprimir Copia", bg="#7f8c8d", fg="white", font=("Segoe UI", 10, "bold"), command=imprimir_copia_ticket, cursor="hand2", height=2).pack(side="left", expand=True, fill="x", padx=(5, 10))
 
+
+
         combo_fecha_tickets.bind("<<ComboboxSelected>>", cargar_tickets)
+
         e_buscar_ticket.bind("<KeyRelease>", cargar_tickets)
+
         tree_tickets.bind("<<TreeviewSelect>>", mostrar_detalle)
+
         cargar_tickets()

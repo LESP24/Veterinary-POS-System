@@ -10,7 +10,10 @@ class PestanaFinanzas(tk.Frame):
         super().__init__(parent, bg=config.COLOR_FONDO)
         self.datos_corte = {} 
         self._migrar_bd()
-        self.setup_ui()
+        # Requerimiento 3: el panel no se construye de inmediato; primero se
+        # muestra la pantalla de bloqueo y sólo se arma la UI real tras
+        # validar el PIN de administrador.
+        self.mostrar_bloqueo()
 
     def _migrar_bd(self):
         """Agrega la columna 'descripcion' a detalle_venta si no existe."""
@@ -52,6 +55,42 @@ class PestanaFinanzas(tk.Frame):
             messagebox.showerror("Acceso Denegado", "El PIN ingresado es incorrecto.")
             return False
 
+    # =========================================================
+    # REQUERIMIENTO 3: BLOQUEO DE SEGURIDAD (ÁREA RESTRINGIDA)
+    # =========================================================
+    def mostrar_bloqueo(self):
+        self.frame_bloqueo = tk.Frame(self, bg="#2C3E50")
+        self.frame_bloqueo.pack(fill="both", expand=True)
+
+        f_centro = tk.Frame(self.frame_bloqueo, bg="#2C3E50")
+        f_centro.place(relx=0.5, rely=0.5, anchor="center")
+
+        tk.Label(f_centro, text="🔒", font=("Segoe UI", 48), bg="#2C3E50", fg="#e67e22").pack(pady=(0, 10))
+        tk.Label(f_centro, text="ÁREA RESTRINGIDA", font=("Segoe UI", 20, "bold"), bg="#2C3E50", fg="white").pack()
+        tk.Label(f_centro, text="Este módulo contiene información financiera confidencial.\nSolo personal autorizado puede continuar.",
+                 font=("Segoe UI", 10), bg="#2C3E50", fg="#BDC3C7", justify="center").pack(pady=(5, 20))
+
+        tk.Button(f_centro, text="🔑 Ingresar PIN para desbloquear", bg="#27AE60", fg="white",
+                  font=("Segoe UI", 12, "bold"), padx=20, pady=10, cursor="hand2",
+                  command=self.desbloquear).pack()
+
+    def desbloquear(self):
+        pin = simpledialog.askstring("Acceso Restringido", "Ingrese el PIN de Administrador:", show='*', parent=self)
+        if pin is None:
+            return
+
+        conn = db.conectar(); cursor = conn.cursor()
+        cursor.execute("SELECT valor FROM configuracion WHERE clave='pin_admin'")
+        res = cursor.fetchone()
+        conn.close()
+        pin_real = res[0] if res else "740909"
+
+        if pin == pin_real:
+            self.frame_bloqueo.destroy()
+            self.setup_ui()
+        else:
+            messagebox.showerror("Acceso Denegado", "El PIN ingresado es incorrecto.")
+
     def setup_ui(self):
         f_top = tk.Frame(self, bg="#F4F6F7", pady=10); f_top.pack(fill="x")
         tk.Label(f_top, text="Fecha:", bg="#F4F6F7", font=("Segoe UI", 10, "bold")).pack(side="left", padx=10)
@@ -66,6 +105,13 @@ class PestanaFinanzas(tk.Frame):
         self.cargar_finanzas()
 
     def cargar_fechas_historial(self):
+        # Si el panel todavía está bloqueado (PIN no ingresado), el combo
+        # de fechas ni siquiera existe todavía. main.py llama a este método
+        # cada vez que se cambia de pestaña, así que hay que salir sin
+        # hacer nada en vez de tronar.
+        if not hasattr(self, "combo_fechas"):
+            return
+
         conn = db.conectar(); cursor = conn.cursor()
         cursor.execute("SELECT DISTINCT date(fecha) FROM ventas UNION SELECT DISTINCT date(fecha) FROM movimientos_caja ORDER BY 1 DESC")
         self.combo_fechas['values'] = [r[0] for r in cursor.fetchall()]
@@ -85,33 +131,36 @@ class PestanaFinanzas(tk.Frame):
             self.cargar_finanzas(fecha_iso)
 
     def construir_ranking(self, parent, cursor, fecha):
-        """Muestra el ranking de productos/servicios más vendidos del día en el panel dado."""
-        lbl_rank_head = tk.Label(parent, text="🏆 RANKING DE VENTAS DEL DÍA", font=("Segoe UI", 11, "bold"), bg="#2C3E50", fg="white", pady=8)
+        """
+        Requerimiento 2: Ranking de rendimiento por Médico/Empleado del día.
+        Muestra Médico, Cantidad de VENTAS (tickets, no de productos —
+        un ticket con 15 productos cuenta como 1 venta) y el Total de
+        dinero acumulado. Se va sumando venta por venta.
+        """
+        lbl_rank_head = tk.Label(parent, text="🏆 RANKING DE VENTAS DEL DÍA (POR MÉDICO)", font=("Segoe UI", 11, "bold"), bg="#2C3E50", fg="white", pady=8)
         lbl_rank_head.pack(fill="x")
 
-        cols = ("Nombre", "Tipo", "Cantidad", "Total")
+        cols = ("Medico", "Cantidad", "Total")
         tree_rank = ttk.Treeview(parent, columns=cols, show="headings", style="Premium.Treeview")
-        tree_rank.heading("Nombre", text="Producto/Servicio")
-        tree_rank.heading("Tipo", text="Tipo")
-        tree_rank.heading("Cantidad", text="Cant.")
+        tree_rank.heading("Medico", text="Médico")
+        tree_rank.heading("Cantidad", text="Cant. Ventas")
         tree_rank.heading("Total", text="Total Vendido")
-        tree_rank.column("Nombre", width=180, anchor="w")
-        tree_rank.column("Tipo", width=80, anchor="center")
-        tree_rank.column("Cantidad", width=60, anchor="center")
-        tree_rank.column("Total", width=100, anchor="center")
+        tree_rank.column("Medico", width=140, anchor="w")
+        tree_rank.column("Cantidad", width=80, anchor="center")
+        tree_rank.column("Total", width=90, anchor="center")
         tree_rank.pack(fill="both", expand=True, padx=5, pady=5)
 
-        tree_rank.tag_configure("serv", background="#EAF2F8", foreground="#1B4F72", font=("Segoe UI", 10, "bold"))
-        tree_rank.tag_configure("prod", background="white", foreground="#2C3E50", font=("Segoe UI", 10))
+        tree_rank.tag_configure("fila", background="white", foreground="#2C3E50", font=("Segoe UI", 10, "bold"))
 
+        # Cada renglón de "ventas" es UN ticket/venta completo, sin importar
+        # cuántos productos o servicios contenga, así que agrupar y contar
+        # filas de esta tabla ya da el número correcto de ventas por médico.
         cursor.execute("""
-            SELECT dv.codigo_producto, dv.descripcion, SUM(dv.cantidad), SUM(dv.subtotal)
-            FROM detalle_venta dv
-            JOIN ventas v ON dv.venta_id = v.id
-            WHERE date(v.fecha)=?
-            GROUP BY dv.codigo_producto
-            ORDER BY SUM(dv.subtotal) DESC
-            LIMIT 20
+            SELECT IFNULL(vendedor, 'General'), COUNT(*), SUM(total)
+            FROM ventas
+            WHERE date(fecha)=?
+            GROUP BY IFNULL(vendedor, 'General')
+            ORDER BY SUM(total) DESC
         """, (fecha,))
         filas_ranking = cursor.fetchall()
 
@@ -119,13 +168,15 @@ class PestanaFinanzas(tk.Frame):
             tk.Label(parent, text="Sin ventas registradas en esta fecha.", bg="white", fg="gray", font=("Segoe UI", 9, "italic")).pack(pady=15)
             return
 
-        for cod, desc, cant_total, sub_total in filas_ranking:
-            nombre = self.resolver_nombre_item(cursor, cod, desc)
-            es_servicio = str(cod).startswith("SERV_")
-            tipo = "Servicio" if es_servicio else "Producto"
-            tree_rank.insert("", "end", values=(nombre, tipo, f"{cant_total:g}", f"${sub_total:,.2f}"), tags=("serv" if es_servicio else "prod",))
+        for vendedor, num_ventas, total_vend in filas_ranking:
+            tree_rank.insert("", "end", values=(vendedor, num_ventas, f"${total_vend:,.2f}"), tags=("fila",))
 
     def cargar_finanzas(self, fecha=None):
+        # Misma protección: si el panel sigue bloqueado, self.f_fin_body
+        # todavía no existe (se crea en setup_ui, tras el PIN).
+        if not hasattr(self, "f_fin_body"):
+            return
+
         if not fecha: fecha = datetime.now().strftime("%Y-%m-%d")
         fecha_mx = self.formatear_fecha_mx(fecha)
         for w in self.f_fin_body.winfo_children(): w.destroy()
@@ -226,8 +277,11 @@ class PestanaFinanzas(tk.Frame):
         f_split = tk.Frame(self.f_fin_body, bg="#F4F6F7")
         f_split.pack(fill="both", expand=True, pady=(5, 10))
         
-        f_rank = tk.Frame(f_split, bg="white", bd=0, highlightbackground="#D5D8DC", highlightthickness=1)
-        f_rank.pack(side="left", fill="both", expand=True, padx=(0, 5))
+        # El ranking por médico queda con ancho fijo y más angosto; el
+        # espacio que libera se lo lleva el panel de detalles de movimientos.
+        f_rank = tk.Frame(f_split, bg="white", bd=0, highlightbackground="#D5D8DC", highlightthickness=1, width=420)
+        f_rank.pack(side="left", fill="y", padx=(0, 5))
+        f_rank.pack_propagate(False)
         f_hist = tk.Frame(f_split, bg="white", bd=0, highlightbackground="#D5D8DC", highlightthickness=1)
         f_hist.pack(side="right", fill="both", expand=True, padx=(5, 0))
 
@@ -239,11 +293,12 @@ class PestanaFinanzas(tk.Frame):
         # --- AQUÍ PONES EL BOTÓN ANTES DE CREAR LA TABLA ---
         tk.Button(f_hist, text="❌ CANCELAR VENTA SELECCIONADA", bg="#c0392b", fg="white", font=("Segoe UI", 9, "bold"), command=self.cancelar_venta).pack(side="bottom", fill="x", padx=10, pady=5)
         
+        # --- Requerimiento 2: la columna "Atiende" identifica claramente al empleado que realizó cada movimiento ---
         cols = ("ID", "Hora", "Atiende", "Tipo", "Detalle", "Monto")
         self.tree_h = ttk.Treeview(f_hist, columns=cols, show="headings", style="Premium.Treeview")
         self.tree_h.heading("ID", text="ID"); self.tree_h.column("ID", width=0, stretch=False) 
         self.tree_h.heading("Hora", text="Hora"); self.tree_h.column("Hora", width=60, anchor="center", stretch=False)
-        self.tree_h.heading("Atiende", text="Atiende"); self.tree_h.column("Atiende", width=80, anchor="center", stretch=False)
+        self.tree_h.heading("Atiende", text="Atiende (Empleado)"); self.tree_h.column("Atiende", width=110, anchor="center", stretch=False)
         self.tree_h.heading("Tipo", text="Tipo"); self.tree_h.column("Tipo", width=110, anchor="center", stretch=False)
         self.tree_h.heading("Detalle", text="Detalle"); self.tree_h.column("Detalle", width=160, anchor="w", stretch=True) 
         self.tree_h.heading("Monto", text="Monto"); self.tree_h.column("Monto", width=90, anchor="center", stretch=False)

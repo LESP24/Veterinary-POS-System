@@ -394,7 +394,7 @@ class PestanaInventario(tk.Frame):
 
         top = tk.Toplevel(self)
         top.title("Uso Interno y Campañas (Vales de Salida)")
-        top.geometry("850x550")
+        top.geometry("850x580")
         top.configure(bg="#F4F6F7")
         top.grab_set()
 
@@ -451,17 +451,17 @@ class PestanaInventario(tk.Frame):
                            (cod, prod[0], cant, motivo, datetime.now().strftime("%Y-%m-%d %H:%M"), "PENDIENTE"))
             conn.commit(); conn.close()
             
-            messagebox.showinfo("Listo", f"Registraste que tomaste {cant}x {prod[0]}.\nQueda pendiente de que tu papá lo autorice.", parent=top)
+            messagebox.showinfo("Listo", f"Registraste que tomaste {cant}x {prod[0]}.\nQueda pendiente a autorizacion.", parent=top)
             e_buscar.set(''); e_cant.delete(0, tk.END); e_motivo.delete(0, tk.END)
             cargar_pendientes()
 
         tk.Button(f_reg, text="AGREGAR A PENDIENTES", bg="#3498db", fg="white", font=("Segoe UI", 9, "bold"), command=registrar_pendiente).grid(row=1, column=3, padx=15)
 
-        f_tabla = tk.LabelFrame(top, text="2. Lista de productos pendientes de descontar", font=("Segoe UI", 10, "bold"), bg="#F4F6F7", padx=10, pady=10)
+        f_tabla = tk.LabelFrame(top, text="2. Lista de productos pendientes de descontar (seleccione uno o varios, o ninguno para autorizar todos)", font=("Segoe UI", 10, "bold"), bg="#F4F6F7", padx=10, pady=10)
         f_tabla.pack(fill="both", expand=True, padx=15, pady=10)
 
         cols = ("ID", "Fecha", "Código", "Producto", "Cant", "Motivo", "Estado")
-        tree_sal = ttk.Treeview(f_tabla, columns=cols, show="headings")
+        tree_sal = ttk.Treeview(f_tabla, columns=cols, show="headings", selectmode="extended")
         tree_sal.heading("ID", text="ID"); tree_sal.column("ID", width=0, stretch=False)
         tree_sal.heading("Fecha", text="Fecha"); tree_sal.column("Fecha", width=120, anchor="center")
         tree_sal.heading("Código", text="Código"); tree_sal.column("Código", width=90, anchor="center")
@@ -481,30 +481,67 @@ class PestanaInventario(tk.Frame):
                 tree_sal.insert("", "end", values=(r[0], r[1], r[2], r[3], f"{r[4]:g}", r[5], r[6]), tags=(r[6],))
             conn.close()
 
-        def autorizar_todo():
-            elementos = tree_sal.get_children()
-            if not elementos: return messagebox.showinfo("Aviso", "No hay salidas pendientes por autorizar.", parent=top)
-            
-            if not self.verificar_pin(): return 
+        def verificar_pin_admin_local():
+            """
+            Requerimiento 4: pide el PIN de administrador (740909) antes de
+            autorizar cualquier salida de inventario.
+            """
+            pin = simpledialog.askstring("Autorización", "Ingrese el PIN de Administrador:", show='*', parent=top)
+            if not pin:
+                return False
+            conn_pin = db.conectar(); cursor_pin = conn_pin.cursor()
+            cursor_pin.execute("SELECT valor FROM configuracion WHERE clave='pin_admin'")
+            res_pin = cursor_pin.fetchone()
+            conn_pin.close()
+            pin_real = res_pin[0] if res_pin else "740909"
+            if pin == pin_real:
+                return True
+            messagebox.showerror("Acceso Denegado", "El PIN ingresado es incorrecto.", parent=top)
+            return False
+
+        def autorizar_salida():
+            """
+            Requerimiento 4: autoriza los items seleccionados en la tabla
+            (o todos los pendientes si no hay selección), pide PIN de admin,
+            descuenta el stock real y cambia el estado a AUTORIZADO.
+            """
+            items = tree_sal.selection()
+            if not items:
+                items = tree_sal.get_children()
+
+            if not items:
+                return messagebox.showinfo("Aviso", "No hay salidas pendientes por autorizar.", parent=top)
+
+            if not verificar_pin_admin_local():
+                return
 
             conn = db.conectar(); cursor = conn.cursor()
-            for item in elementos:
+            autorizados = 0
+            for item in items:
                 vals = tree_sal.item(item)["values"]
+                if len(vals) < 7 or vals[6] != "PENDIENTE":
+                    continue
                 id_salida, cod, cant = vals[0], str(vals[2]), float(vals[4])
-                
+
                 cursor.execute("SELECT id FROM lotes WHERE codigo_producto=? LIMIT 1", (cod,))
                 lote = cursor.fetchone()
                 if lote:
                     cursor.execute("UPDATE lotes SET cantidad = cantidad - ? WHERE id=?", (cant, lote[0]))
-                
-                cursor.execute("UPDATE salidas_internas SET estado='APROBADO' WHERE id=?", (id_salida,))
-            
-            conn.commit(); conn.close()
-            messagebox.showinfo("Éxito", "Todos los productos han sido autorizados y descontados del inventario exitosamente.", parent=top)
-            cargar_pendientes()
-            self.cargar_inventario_completo() 
 
-        tk.Button(top, text="🔐 AUTORIZAR Y DESCONTAR DEL INVENTARIO (Solo Admin)", bg="#27ae60", fg="white", font=("Segoe UI", 11, "bold"), height=2, command=autorizar_todo).pack(fill="x", padx=15, pady=(0, 15))
+                cursor.execute("UPDATE salidas_internas SET estado='AUTORIZADO' WHERE id=?", (id_salida,))
+                autorizados += 1
+
+            conn.commit(); conn.close()
+
+            if autorizados == 0:
+                messagebox.showinfo("Aviso", "No se autorizó ningún elemento (verifique que estén PENDIENTES).", parent=top)
+            else:
+                messagebox.showinfo("Éxito", f"Se autorizaron {autorizados} salida(s) y se descontaron del inventario.", parent=top)
+
+            cargar_pendientes()
+            self.cargar_inventario_completo()
+
+        tk.Button(top, text="🔓 Autorizar Salida (Admin)", bg="#27ae60", fg="white", font=("Segoe UI", 11, "bold"), height=2, command=autorizar_salida).pack(fill="x", padx=15, pady=(0, 15))
         
         cargar_pendientes()
 

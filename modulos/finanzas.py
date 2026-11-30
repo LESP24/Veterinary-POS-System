@@ -4,6 +4,7 @@ from datetime import datetime
 import calendar
 from database import db
 import config
+from modulos import cortes, impresion
 
 class PestanaFinanzas(tk.Frame):
     def __init__(self, parent):
@@ -278,6 +279,7 @@ class PestanaFinanzas(tk.Frame):
         f_botones_resumen.pack(pady=10, fill="x")
         tk.Button(f_botones_resumen, text="🖨️ IMPRIMIR CORTE Z (CIERRE DE DÍA)", bg="#E67E22", fg="white", font=("Segoe UI", 11, "bold"), padx=15, pady=5, command=self.ver_corte_z).pack(side="left", padx=20, expand=True, anchor="e")
         tk.Button(f_botones_resumen, text="📋 VER PRODUCTOS VENDIDOS HOY", bg="#34495E", fg="white", font=("Segoe UI", 11, "bold"), padx=15, pady=5, command=self.ver_productos_vendidos_hoy).pack(side="left", padx=20, expand=True, anchor="w")
+        tk.Button(f_botones_resumen, text="🕒 CORTES DE TURNO", bg="#16A085", fg="white", font=("Segoe UI", 11, "bold"), padx=15, pady=5, command=lambda: cortes.abrir_historial(self.winfo_toplevel())).pack(side="left", padx=20, expand=True, anchor="w")
 
         f_split = tk.Frame(self.f_fin_body, bg="#F4F6F7")
         f_split.pack(fill="both", expand=True, pady=(5, 10))
@@ -495,13 +497,9 @@ class PestanaFinanzas(tk.Frame):
 
         # 6. Exportación
         def imprimir_corte():
-            try:
-                import os
-                with open("corte_z_temp.txt", "w", encoding="utf-8") as f: f.write(t)
-                os.startfile("corte_z_temp.txt", "print")
-                messagebox.showinfo("OK", "Corte Z enviado a la impresora térmica.", parent=top)
-            except Exception as e:
-                messagebox.showerror("Error", f"No se pudo enviar a la impresora:\n{e}", parent=top)
+            ok, err = impresion.imprimir_texto(t)
+            if ok: messagebox.showinfo("OK", "Corte Z enviado a la impresora térmica.", parent=top)
+            else: messagebox.showerror("Error", f"No se pudo enviar a la impresora:\n{err}", parent=top)
 
         def whatsapp_corte():
             telefono = simpledialog.askstring("WhatsApp", "Número del Administrador a 10 dígitos:", parent=top)

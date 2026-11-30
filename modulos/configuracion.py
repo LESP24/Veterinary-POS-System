@@ -126,9 +126,18 @@ class PestanaConfiguracion(tk.Frame):
 
         tk.Label(f_hd, text="Configuración de Periféricos", font=("Segoe UI", 14, "bold"), bg="white", fg="#2980b9").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 20))
 
-        tk.Label(f_hd, text="Puerto del Cajón de Dinero (Ej. COM3, COM4):", font=("Segoe UI", 11), bg="white").grid(row=1, column=0, sticky="w", pady=10)
+        tk.Label(f_hd, text="Puerto serial del cajón (OPCIONAL, solo si NO va conectado a la impresora):", font=("Segoe UI", 11), bg="white").grid(row=1, column=0, sticky="w", pady=10)
         self.e_puerto_cajon = ttk.Entry(f_hd, width=20, font=("Segoe UI", 11)); self.e_puerto_cajon.grid(row=1, column=1, padx=10)
         tk.Button(f_hd, text="💾 Guardar Puerto", bg="#34495e", fg="white", font=("Segoe UI", 10, "bold"), command=self.guardar_puerto_cajon).grid(row=1, column=2, padx=10)
+
+        # --- Pruebas de impresora y cajón ---
+        tk.Label(f_hd, text="Pruebas", font=("Segoe UI", 12, "bold"), bg="white", fg="#2980b9").grid(row=2, column=0, sticky="w", pady=(25, 5))
+        self.lbl_impresora = tk.Label(f_hd, text="", font=("Segoe UI", 10), bg="white", fg="#555")
+        self.lbl_impresora.grid(row=3, column=0, columnspan=3, sticky="w")
+        f_pruebas = tk.Frame(f_hd, bg="white"); f_pruebas.grid(row=4, column=0, columnspan=3, sticky="w", pady=10)
+        tk.Button(f_pruebas, text="🖨️ Imprimir ticket de prueba", bg="#2980b9", fg="white", font=("Segoe UI", 10, "bold"), command=self.probar_ticket).pack(side="left", padx=(0, 10))
+        tk.Button(f_pruebas, text="💰 Probar cajón", bg="#27ae60", fg="white", font=("Segoe UI", 10, "bold"), command=self.probar_cajon).pack(side="left", padx=(0, 10))
+        tk.Button(f_pruebas, text="💰 Probar cajón (variante 2)", bg="#16a085", fg="white", font=("Segoe UI", 10, "bold"), command=self.probar_cajon_variante).pack(side="left")
 
         # ================= PESTAÑA 4: RESPALDOS Y MANTENIMIENTO =================
         tab_manto = tk.Frame(self.notebook, bg="white")
@@ -178,6 +187,39 @@ class PestanaConfiguracion(tk.Frame):
             return messagebox.showwarning("Aviso", "El PIN no puede estar vacío.")
         self.set_config(clave, nuevo_pin.strip())
         messagebox.showinfo("Actualizado", "El PIN de seguridad se ha actualizado correctamente.")
+
+    def _actualizar_lbl_impresora(self):
+        try:
+            from modulos import impresion
+            self.lbl_impresora.config(text=f"Impresora que usará el sistema: {impresion.nombre_impresora()}   (para cambiarla: clave 'impresora_ticket')")
+        except Exception as e:
+            self.lbl_impresora.config(text=f"No se pudo detectar la impresora: {e}")
+
+    def probar_ticket(self):
+        from modulos import impresion
+        self._actualizar_lbl_impresora()
+        items = [
+            {"nombre": "Vacuna Vanguard Plus CPV Zoetis", "cantidad": 1, "precio": 200.0, "subtotal": 200.0},
+            {"nombre": "Bano medicado", "cantidad": 2, "precio": 100.0, "subtotal": 200.0},
+        ]
+        ok, err = impresion.imprimir_ticket("PRUEBA", datetime.now().strftime("%d/%m/%Y %H:%M"), items, 400.0, 500.0)
+        if ok: messagebox.showinfo("Prueba", "Ticket enviado. Revisa el papel.", parent=self)
+        else: messagebox.showerror("Error de impresión", err, parent=self)
+
+    def probar_cajon(self):
+        from modulos import impresion
+        ok, err = impresion.abrir_cajon()
+        if not ok: return messagebox.showerror("Error con el cajón", err, parent=self)
+        if not messagebox.askyesno("Cajón", "Se envió la orden de apertura.\n¿Abrió el cajón?", parent=self):
+            messagebox.showinfo("Cajón", "Prueba el botón 'variante 2'. Si tampoco abre, revisa el cable entre cajón e impresora (puerto DK/DRAWER) y la llave del cajón.", parent=self)
+
+    def probar_cajon_variante(self):
+        from modulos import impresion
+        ok, err = impresion.enviar_raw(impresion.ESC_INIT + impresion.PULSO_CAJON_PIN5)
+        if not ok: return messagebox.showerror("Error con el cajón", err, parent=self)
+        if messagebox.askyesno("Cajón", "¿Abrió el cajón con esta variante?\n\nSi dices que sí, el sistema usará esta variante en adelante.", parent=self):
+            self.set_config("cajon_pin", "5")
+            messagebox.showinfo("Guardado", "Listo, el sistema usará la variante 2.", parent=self)
 
     def guardar_puerto_cajon(self):
         puerto = self.e_puerto_cajon.get().strip().upper()

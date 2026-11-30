@@ -7,3 +7,6 @@ licencia.dat
 
 build/
 dist/
+
+errores_hardware.log
+hoja_conteo_*.csv

@@ -17,6 +17,7 @@ from modulos.agenda import PestanaAgenda
 from modulos.finanzas import PestanaFinanzas
 from modulos.proveedores import PestanaProveedores
 from modulos.personal import PestanaPersonal
+from modulos import interfaz, cortes
 
 class VeterinariaApp:
     def __init__(self, root):
@@ -38,6 +39,8 @@ class VeterinariaApp:
         style.map("Treeview.Heading", background=[('active', '#34495E')])
         style.map("Treeview", background=[('selected', '#455A64')], foreground=[('selected', 'white')])
 
+        interfaz.instalar(self.root)   # diálogos grandes + minimizar con ventanas hijas
+
         self.machine_uuid = str(uuid.getnode())
 
         if not self.verificar_licencia():
@@ -46,6 +49,10 @@ class VeterinariaApp:
 
         db.inicializa_db()
         self.setup_gui()
+
+        # Corte de caja automático por turno (15:00 y 21:00)
+        self.programador_cortes = cortes.ProgramadorCortes(self.root)
+        self.programador_cortes.iniciar()
         
         # --- LANZAR ALERTA MEDIO SEGUNDO DESPUÉS DE ABRIR EL SISTEMA ---
         self.root.after(500, self.mostrar_alertas_inicio)
@@ -201,9 +208,16 @@ class VeterinariaApp:
             self.tab_pacientes.buscar_pacientes()
         elif "PROVEEDORES" in tab_text: 
             self.tab_proveedores.cargar_proveedores() 
+        elif "PERSONAL" in tab_text:
+            self.tab_personal.cargar_adeudos()
 
     # --- RESPALDO AUTOMÁTICO EN USB AL CERRAR ---
     def cerrar_y_respaldar(self):
+        try:
+            prog = getattr(self, "programador_cortes", None)
+            if prog: prog.pendiente_al_cerrar(self.root)
+        except Exception:
+            pass
         db_original = "veterinaria.db"
         
         if not os.path.exists(db_original):

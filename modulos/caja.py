@@ -4,6 +4,7 @@ from datetime import datetime
 from database import db
 import config
 import os
+from modulos import impresion
 import webbrowser
 from urllib.parse import quote
 
@@ -65,14 +66,15 @@ class PestanaCaja(tk.Frame):
     def verificar_pin_empleado(self, parent=None):
         """
         PIN de EMPLEADO: se usa para fiar, abonos y cancelaciones operativas.
-        Se guarda en configuracion con la clave 'pin_empleado' (por defecto 0000).
+        Se guarda en configuracion con la clave 'pin_devolucion' (la que escribe la pestaña Configuracion; por defecto 0000).
         El PIN de administrador también se acepta, por si el dueño autoriza.
         """
         parent = parent or self
         pin = simpledialog.askstring("Autorización", "Ingrese el PIN de Empleado:", show='*', parent=parent)
         if pin is None or not pin.strip(): return False
         pin = pin.strip()
-        if pin in (self._leer_config('pin_empleado', "0000"), self._leer_config('pin_admin', "1234")):
+        pin_emp = self._leer_config('pin_devolucion', self._leer_config('pin_empleado', "0000"))
+        if pin in (pin_emp, self._leer_config('pin_admin', "1234")):
             return True
         messagebox.showerror("Acceso Denegado", "El PIN ingresado es incorrecto.", parent=parent)
         return False
@@ -167,7 +169,7 @@ class PestanaCaja(tk.Frame):
         f_superior.pack(fill="both", expand=True, padx=10, pady=(10, 0))
 
         # --- PANEL DERECHO (Solo Info de Cobro y Servicios) ---
-        f_der = tk.Frame(f_superior, bg="#ecf0f1", width=320, highlightbackground="#bdc3c7", highlightthickness=1)
+        f_der = tk.Frame(f_superior, bg="#ecf0f1", width=420, highlightbackground="#bdc3c7", highlightthickness=1)
         f_der.pack(side="right", fill="y")
         f_der.pack_propagate(False)
 
@@ -176,52 +178,52 @@ class PestanaCaja(tk.Frame):
         f_izq.pack(side="left", fill="both", expand=True, padx=(0, 10))
 
         # Buscador superior
-        tk.Label(f_izq, text="Código/Nombre del Producto:", font=("Segoe UI", 11, "bold"), bg="#F4F6F7", fg="#2c3e50").pack(anchor="w")
-        self.barcode_entry = tk.Entry(f_izq, font=("Arial", 20), bd=2, relief="groove")
-        self.barcode_entry.pack(fill="x", pady=5)
+        tk.Label(f_izq, text="Código/Nombre del Producto:", font=("Segoe UI", 13, "bold"), bg="#F4F6F7", fg="#2c3e50").pack(anchor="w")
+        self.barcode_entry = tk.Entry(f_izq, font=("Arial", 24), bd=2, relief="groove")
+        self.barcode_entry.pack(fill="x", pady=5, ipady=6)
         self.barcode_entry.bind("<KeyRelease>", self.buscar_producto_evento)
         self.barcode_entry.bind("<Return>", self.agregar_producto_directo)
         self.barcode_entry.focus()
 
         # Tabla de autocompletado rápido
-        self.tree_busqueda = ttk.Treeview(f_izq, columns=("Cod", "Nom", "Pre", "Stk"), show="headings", height=10)
-        self.tree_busqueda.heading("Cod", text="CÓDIGO"); self.tree_busqueda.column("Cod", width=90, anchor="center")
-        self.tree_busqueda.heading("Nom", text="NOMBRE DEL PRODUCTO"); self.tree_busqueda.column("Nom", width=350)
-        self.tree_busqueda.heading("Pre", text="PRECIO"); self.tree_busqueda.column("Pre", width=90, anchor="center")
-        self.tree_busqueda.heading("Stk", text="STOCK"); self.tree_busqueda.column("Stk", width=60, anchor="center")
+        self.tree_busqueda = ttk.Treeview(f_izq, columns=("Cod", "Nom", "Pre", "Stk"), show="headings", style="Caja.Treeview", height=4)
+        self.tree_busqueda.heading("Cod", text="CÓDIGO"); self.tree_busqueda.column("Cod", width=110, anchor="center")
+        self.tree_busqueda.heading("Nom", text="NOMBRE DEL PRODUCTO"); self.tree_busqueda.column("Nom", width=520)
+        self.tree_busqueda.heading("Pre", text="PRECIO"); self.tree_busqueda.column("Pre", width=110, anchor="center")
+        self.tree_busqueda.heading("Stk", text="STOCK"); self.tree_busqueda.column("Stk", width=80, anchor="center")
         self.tree_busqueda.pack(fill="x", pady=(0, 10))
         self.tree_busqueda.bind("<Double-1>", self.agregar_desde_busqueda)
 
         # Carrito de Compras
-        tk.Label(f_izq, text="🛒 VENTA ACTUAL:", font=("Segoe UI", 11, "bold"), bg="#F4F6F7", fg="#2c3e50").pack(anchor="w")
-        self.tree_venta = ttk.Treeview(f_izq, columns=("Desc", "Cant", "Pre", "Imp"), show="headings", style="Premium.Treeview", height=5)
-        self.tree_venta.heading("Desc", text="PRODUCTO / SERVICIO"); self.tree_venta.column("Desc", width=300)
-        self.tree_venta.heading("Cant", text="CANT."); self.tree_venta.column("Cant", width=60, anchor="center")
-        self.tree_venta.heading("Pre", text="PRECIO U."); self.tree_venta.column("Pre", width=90, anchor="center")
-        self.tree_venta.heading("Imp", text="IMPORTE"); self.tree_venta.column("Imp", width=90, anchor="e")
-        self.tree_venta.pack(fill="x")
+        tk.Label(f_izq, text="🛒 VENTA ACTUAL:", font=("Segoe UI", 13, "bold"), bg="#F4F6F7", fg="#2c3e50").pack(anchor="w")
+        self.tree_venta = ttk.Treeview(f_izq, columns=("Desc", "Cant", "Pre", "Imp"), show="headings", style="Caja.Treeview", height=4)
+        self.tree_venta.heading("Desc", text="PRODUCTO / SERVICIO"); self.tree_venta.column("Desc", width=480)
+        self.tree_venta.heading("Cant", text="CANT."); self.tree_venta.column("Cant", width=90, anchor="center")
+        self.tree_venta.heading("Pre", text="PRECIO U."); self.tree_venta.column("Pre", width=130, anchor="center")
+        self.tree_venta.heading("Imp", text="IMPORTE"); self.tree_venta.column("Imp", width=140, anchor="e")
+        self.tree_venta.pack(fill="both", expand=True)
 
         # --- Llenado del Panel Derecho ---
-        tk.Label(f_der, text="TOTAL A PAGAR", font=("Segoe UI", 14, "bold"), bg="#ecf0f1", fg="#7f8c8d").pack(pady=(25, 0))
-        self.total_label = tk.Label(f_der, text="$0.00", font=("Arial", 45, "bold"), bg="#ecf0f1", fg="#27ae60")
+        tk.Label(f_der, text="TOTAL A PAGAR", font=("Segoe UI", 16, "bold"), bg="#ecf0f1", fg="#7f8c8d").pack(pady=(25, 0))
+        self.total_label = tk.Label(f_der, text="$0.00", font=("Arial", 56, "bold"), bg="#ecf0f1", fg="#27ae60")
         self.total_label.pack(fill="x", padx=10, pady=(0, 20))
         
-        tk.Label(f_der, text="Atiende:", font=("Segoe UI", 10, "bold"), bg="#ecf0f1").pack(pady=(5, 0))
-        self.combo_medico = ttk.Combobox(f_der, values=config.LISTA_VENDEDORES, font=("Segoe UI", 11), state="readonly")
+        tk.Label(f_der, text="Atiende:", font=("Segoe UI", 12, "bold"), bg="#ecf0f1").pack(pady=(5, 0))
+        self.combo_medico = ttk.Combobox(f_der, values=config.LISTA_VENDEDORES, font=("Segoe UI", 13), state="readonly")
         self.combo_medico.set(config.LISTA_VENDEDORES[0])
         self.combo_medico.pack(fill="x", padx=25, pady=(0, 15))
         
         self.tipo_precio = tk.StringVar(value="Público")
         f_radios = tk.Frame(f_der, bg="#ecf0f1")
         f_radios.pack(pady=5)
-        tk.Radiobutton(f_radios, text="Público", variable=self.tipo_precio, value="Público", bg="#ecf0f1", font=("Segoe UI", 10, "bold")).pack(side="left", padx=10)
-        tk.Radiobutton(f_radios, text="Colega", variable=self.tipo_precio, value="Mayoreo", bg="#ecf0f1", font=("Segoe UI", 10, "bold")).pack(side="left", padx=10)
+        tk.Radiobutton(f_radios, text="Público", variable=self.tipo_precio, value="Público", bg="#ecf0f1", font=("Segoe UI", 12, "bold")).pack(side="left", padx=10)
+        tk.Radiobutton(f_radios, text="Colega", variable=self.tipo_precio, value="Mayoreo", bg="#ecf0f1", font=("Segoe UI", 12, "bold")).pack(side="left", padx=10)
         
-        lf_servicios = tk.LabelFrame(f_der, text="🛠️ SERVICIOS MÉDICOS RÁPIDOS", bg="#ecf0f1", font=("Segoe UI", 9, "bold"), padx=10, pady=10)
+        lf_servicios = tk.LabelFrame(f_der, text="🛠️ SERVICIOS MÉDICOS RÁPIDOS", bg="#ecf0f1", font=("Segoe UI", 11, "bold"), padx=10, pady=10)
         lf_servicios.pack(fill="x", padx=15, pady=20)
-        tk.Button(lf_servicios, text="✂️ ESTÉTICA CANINA", bg="#8e44ad", fg="white", font=("Segoe UI", 9, "bold"), command=self.abrir_menu_estetica).pack(fill="x", pady=3)
-        tk.Button(lf_servicios, text="🩺 COBRAR CONSULTA", bg="#2980b9", fg="white", font=("Segoe UI", 9, "bold"), command=lambda: self.agregar_servicio_rapido("CONSULTA MÉDICA", "SERV_CONSULTA")).pack(fill="x", pady=3)
-        tk.Button(lf_servicios, text="✨ OTRO SERVICIO", bg="#7f8c8d", fg="white", font=("Segoe UI", 9, "bold"), command=self.agregar_servicio_personalizado).pack(fill="x", pady=3)
+        tk.Button(lf_servicios, text="✂️ ESTÉTICA CANINA", bg="#8e44ad", fg="white", font=("Segoe UI", 11, "bold"), command=self.abrir_menu_estetica).pack(fill="x", pady=5, ipady=8)
+        tk.Button(lf_servicios, text="🩺 COBRAR CONSULTA", bg="#2980b9", fg="white", font=("Segoe UI", 11, "bold"), command=lambda: self.agregar_servicio_rapido("CONSULTA MÉDICA", "SERV_CONSULTA")).pack(fill="x", pady=5, ipady=8)
+        tk.Button(lf_servicios, text="✨ OTRO SERVICIO", bg="#7f8c8d", fg="white", font=("Segoe UI", 11, "bold"), command=self.agregar_servicio_personalizado).pack(fill="x", pady=5, ipady=8)
 
         # ================= 2. BARRA INFERIOR MAESTRA (Diseño Limpio) =================
         f_footer = tk.Frame(self, bg="#d5d8dc", bd=1, relief="solid")
@@ -231,14 +233,14 @@ class PestanaCaja(tk.Frame):
         f_foot_top = tk.Frame(f_footer, bg="#d5d8dc")
         f_foot_top.pack(fill="x", padx=10, pady=5)
         
-        self.lbl_status_prods = tk.Label(f_foot_top, text="0 Productos en la venta actual.", bg="#d5d8dc", fg="#2c3e50", font=("Segoe UI", 9, "bold"))
+        self.lbl_status_prods = tk.Label(f_foot_top, text="0 Productos en la venta actual.", bg="#d5d8dc", fg="#2c3e50", font=("Segoe UI", 11, "bold"))
         self.lbl_status_prods.pack(side="left")
         
         f_atajos = tk.Frame(f_foot_top, bg="#d5d8dc")
         f_atajos.pack(side="right")
-        tk.Button(f_atajos, text="[DEL] Borrar Art.", bg="#bdc3c7", font=("Segoe UI", 8, "bold"), relief="flat", command=self.quitar_producto_carrito).pack(side="left", padx=3)
-        tk.Button(f_atajos, text="[F10] Buscar", bg="#bdc3c7", font=("Segoe UI", 8, "bold"), relief="flat", command=lambda: self.barcode_entry.focus()).pack(side="left", padx=3)
-        tk.Button(f_atajos, text="[F5] Retiro Caja", bg="#bdc3c7", font=("Segoe UI", 8, "bold"), relief="flat", command=self.retiro_dinero).pack(side="left", padx=3)
+        tk.Button(f_atajos, text="[DEL] Borrar Art.", bg="#bdc3c7", font=("Segoe UI", 10, "bold"), relief="flat", command=self.quitar_producto_carrito).pack(side="left", padx=3)
+        tk.Button(f_atajos, text="[F10] Buscar", bg="#bdc3c7", font=("Segoe UI", 10, "bold"), relief="flat", command=lambda: self.barcode_entry.focus()).pack(side="left", padx=3)
+        tk.Button(f_atajos, text="[F5] Retiro Caja", bg="#bdc3c7", font=("Segoe UI", 10, "bold"), relief="flat", command=self.retiro_dinero).pack(side="left", padx=3)
 
         tk.Frame(f_footer, bg="#a6acaf", height=1).pack(fill="x", padx=5) # Línea divisoria
 
@@ -249,22 +251,22 @@ class PestanaCaja(tk.Frame):
         f_ultima_venta = tk.Frame(f_foot_bot, bg="#ecf0f1", pady=10, padx=10)
         f_ultima_venta.pack(side="left")
         
-        tk.Label(f_ultima_venta, text="Última Venta:", font=("Segoe UI", 9, "bold"), bg="#ecf0f1", fg="#7f8c8d").pack(side="left", padx=(0, 5))
-        self.lbl_ultimo_total = tk.Label(f_ultima_venta, text="Total: $0.00", font=("Segoe UI", 10, "bold"), bg="#ecf0f1", fg="#2c3e50")
+        tk.Label(f_ultima_venta, text="Última Venta:", font=("Segoe UI", 11, "bold"), bg="#ecf0f1", fg="#7f8c8d").pack(side="left", padx=(0, 5))
+        self.lbl_ultimo_total = tk.Label(f_ultima_venta, text="Total: $0.00", font=("Segoe UI", 12, "bold"), bg="#ecf0f1", fg="#2c3e50")
         self.lbl_ultimo_total.pack(side="left", padx=5)
-        self.lbl_ultimo_pago = tk.Label(f_ultima_venta, text="Pagó Con: $0.00", font=("Segoe UI", 10, "bold"), bg="#ecf0f1", fg="#2980b9")
+        self.lbl_ultimo_pago = tk.Label(f_ultima_venta, text="Pagó Con: $0.00", font=("Segoe UI", 12, "bold"), bg="#ecf0f1", fg="#2980b9")
         self.lbl_ultimo_pago.pack(side="left", padx=5)
-        self.lbl_ultimo_cambio = tk.Label(f_ultima_venta, text="Cambio: $0.00", font=("Segoe UI", 10, "bold"), bg="#ecf0f1", fg="#27ae60")
+        self.lbl_ultimo_cambio = tk.Label(f_ultima_venta, text="Cambio: $0.00", font=("Segoe UI", 12, "bold"), bg="#ecf0f1", fg="#27ae60")
         self.lbl_ultimo_cambio.pack(side="left", padx=5)
 
         # Botones de Acción Derecha
         f_acciones_der = tk.Frame(f_foot_bot, bg="#ecf0f1")
         f_acciones_der.pack(side="right")
         
-        tk.Button(f_acciones_der, text="Reimprimir", bg="#f39c12", fg="white", font=("Segoe UI", 9, "bold"), command=self.reimprimir_ultimo, width=11).pack(side="left", padx=2, fill="y", pady=5)
-        tk.Button(f_acciones_der, text="Ventas del Día", bg="#34495e", fg="white", font=("Segoe UI", 9, "bold"), command=self.abrir_ventas_del_dia, width=13).pack(side="left", padx=2, fill="y", pady=5)
-        tk.Button(f_acciones_der, text="📒 Cuentas x Cobrar", bg="#16a085", fg="white", font=("Segoe UI", 9, "bold"), command=self.abrir_cuentas_cobrar, width=17).pack(side="left", padx=2, fill="y", pady=5)
-        tk.Button(f_acciones_der, text="F12 - COBRAR", bg="#27ae60", fg="white", font=("Segoe UI", 14, "bold"), command=self.abrir_ventana_cobro, padx=15).pack(side="left", fill="y")
+        tk.Button(f_acciones_der, text="Reimprimir", bg="#f39c12", fg="white", font=("Segoe UI", 11, "bold"), command=self.reimprimir_ultimo, width=11).pack(side="left", padx=2, fill="y", pady=5)
+        tk.Button(f_acciones_der, text="Ventas del Día", bg="#34495e", fg="white", font=("Segoe UI", 11, "bold"), command=self.abrir_ventas_del_dia, width=13).pack(side="left", padx=2, fill="y", pady=5)
+        tk.Button(f_acciones_der, text="📒 Cuentas x Cobrar", bg="#16a085", fg="white", font=("Segoe UI", 11, "bold"), command=self.abrir_cuentas_cobrar, width=17).pack(side="left", padx=2, fill="y", pady=5)
+        tk.Button(f_acciones_der, text="F12 - COBRAR", bg="#27ae60", fg="white", font=("Segoe UI", 16, "bold"), command=self.abrir_ventana_cobro, padx=15).pack(side="left", fill="y")
 
         # ================= ATAJOS DE TECLADO =================
         self.bind_all("<F12>", self.abrir_ventana_cobro)
@@ -443,7 +445,8 @@ class PestanaCaja(tk.Frame):
                 cliente_credito = emp
                 monto_recibido = 0
 
-            self.finalizar_venta(metodo, monto_recibido, cliente_credito)
+            if self.finalizar_venta(metodo, monto_recibido, cliente_credito) is False:
+                return
             top.destroy()
         
         metodos = [
@@ -485,36 +488,9 @@ class PestanaCaja(tk.Frame):
 
     def imprimir_ticket_fisico(self, folio_venta, total, venta_items, saldo_pendiente=None, recibido=None):
         fecha_hora = datetime.now().strftime("%d/%m/%Y %H:%M")
-        ticket =  "================================\n"
-        ticket += " CLINICA VETERINARIA BEETHOVEN  \n"
-        ticket += "================================\n"
-        ticket += f"Folio: {folio_venta}\n"
-        ticket += f"Fecha: {fecha_hora}\n"
-        ticket += "--------------------------------\n"
-        ticket += "Cant | Producto        | Importe\n"
-        ticket += "--------------------------------\n"
-        for item in venta_items:
-            cant = item.get("cantidad", 1)
-            desc = str(item.get("nombre", "VAR"))[:13] 
-            importe = f"${item.get('subtotal', 0):.2f}"
-            ticket += f"{cant:4} | {desc:13} | {importe}\n"
-        ticket += "--------------------------------\n"
-        ticket += f"TOTAL A PAGAR:        ${total:,.2f}\n"
-        
-        if recibido is not None:
-            ticket += f"RECIBIDO:             ${float(recibido):,.2f}\n"
-            cambio = float(recibido) - float(total)
-            if saldo_pendiente is not None: ticket += f"SALDO PENDIENTE:      ${saldo_pendiente:,.2f}\n"
-            elif cambio > 0: ticket += f"CAMBIO:               ${cambio:,.2f}\n"
-        ticket += "================================\n"
-        ticket += "    ¡Gracias por su compra!     \n"
-        ticket += "================================\n\n\n\n"
-        
-        try:
-            with open("ticket_temp.txt", "w", encoding="utf-8") as f: f.write(ticket)
-            os.startfile("ticket_temp.txt", "print")
-        except Exception as e:
-            messagebox.showerror("Error de Impresión", f"No se pudo enviar a la impresora:\n{e}", parent=self)
+        ok, err = impresion.imprimir_ticket(folio_venta, fecha_hora, venta_items, total, recibido, saldo_pendiente)
+        if not ok:
+            messagebox.showerror("Error de Impresión", f"No se pudo enviar a la impresora:\n{err}", parent=self)
 
     def enviar_ticket_whatsapp(self, folio_venta, total, venta_items, saldo_pendiente=None, recibido=None):
         telefono = simpledialog.askstring("Enviar Ticket Digital", "Ingrese el número de WhatsApp del cliente a 10 dígitos:\n(Deje en blanco si desea cancelar)", parent=self)
@@ -537,47 +513,78 @@ class PestanaCaja(tk.Frame):
         except Exception: messagebox.showerror("Error", "No se pudo abrir el navegador.", parent=self)
 
     def finalizar_venta(self, metodo, monto_recibido, cliente=None):
+        """Registra la venta completa o no registra nada. Devuelve False si falló."""
         total = sum(i["subtotal"] for i in self.venta_items)
         now = datetime.now()
         folio_venta = now.strftime("%Y%m%d%H%M%S")
-        
+
         conn = db.conectar(); cursor = conn.cursor()
-        cursor.execute("INSERT INTO ventas (fecha, folio, total, tipo_precio, metodo_pago, vendedor) VALUES (?,?,?,?,?,?)", 
-                       (now.isoformat(), folio_venta, total,
-                        "Mayoreo" if str(metodo).startswith("EMPLEADO") else self.tipo_precio.get(),
-                        metodo, self.combo_medico.get()))
-        vid = cursor.lastrowid
-        
-        for i in self.venta_items:
-            req = i["cantidad"]
-            if not str(i["codigo"]).startswith("SERV_"):
-                cursor.execute("SELECT id, cantidad FROM lotes WHERE codigo_producto=? ORDER BY fecha_caducidad ASC", (i["codigo"],))
-                for lid, lcant in cursor.fetchall():
-                    if req <= 0: break
-                    take = min(req, lcant)
-                    cursor.execute("UPDATE lotes SET cantidad = cantidad - ? WHERE id=?", (take, lid))
-                    req -= take
-            cursor.execute("INSERT INTO detalle_venta (venta_id, codigo_producto, cantidad, precio_unitario, subtotal, descripcion) VALUES (?,?,?,?,?,?)", 
-                           (vid, i["codigo"], i["cantidad"], i["precio"], i["subtotal"], i["nombre"]))
-        
-        saldo_pendiente = None
-        if metodo == "CRÉDITO" and cliente:
-            cursor.execute("INSERT INTO notas_clientes (cliente, fecha, concepto, monto, estado) VALUES (?,?,?,?,?)",
-                           (cliente.upper(), now.strftime("%d/%m/%Y"), f"Ticket {folio_venta}", total, "PENDIENTE"))
-        elif str(metodo).startswith("EMPLEADO") and cliente:
-            saldo_pendiente = round(total, 2)
-            resumen = ", ".join(f"{i['cantidad']:g}x {i['nombre']}" for i in self.venta_items)
-            cursor.execute("INSERT INTO deudas_empleados (empleado, fecha, concepto, monto, estado) VALUES (?,?,?,?,?)",
-                           (cliente, now.strftime("%d/%m/%Y"), f"TICKET {folio_venta}: {resumen}".upper(), total, "PENDIENTE"))
-        elif metodo == "ABONO" and cliente:
-            saldo_pendiente = round(total - monto_recibido, 2)
-            cursor.execute("INSERT INTO notas_clientes (cliente, fecha, concepto, monto, estado) VALUES (?,?,?,?,?)",
-                           (cliente.upper(), now.strftime("%d/%m/%Y"), f"Saldo pendiente Ticket {folio_venta}", saldo_pendiente, "PENDIENTE"))
-            cursor.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)",
-                           (now.isoformat(), "INGRESO", f"ABONO de {cliente.upper()} (Ticket {folio_venta})", monto_recibido))
-                           
-        conn.commit(); conn.close()
-        
+        try:
+            # 1) Revisar existencias JUSTO al cobrar (otro movimiento pudo cambiarlas)
+            faltantes = []
+            for i in self.venta_items:
+                if str(i["codigo"]).startswith("SERV_"): continue
+                cursor.execute("SELECT IFNULL(SUM(cantidad),0) FROM lotes WHERE codigo_producto=?", (i["codigo"],))
+                disponible = cursor.fetchone()[0]
+                if i["cantidad"] > disponible:
+                    faltantes.append(f"{i['nombre']} (pides {i['cantidad']:g}, hay {disponible:g})")
+            if faltantes:
+                conn.close()
+                messagebox.showwarning("Stock insuficiente",
+                                       "No se puede cobrar, falta existencia de:\n- " + "\n- ".join(faltantes), parent=self)
+                return False
+
+            # 2) Folio único (si dos cobros caen en el mismo segundo)
+            base, n = folio_venta, 1
+            while cursor.execute("SELECT 1 FROM ventas WHERE folio=?", (folio_venta,)).fetchone():
+                n += 1
+                folio_venta = f"{base}-{n}"
+
+            cursor.execute("INSERT INTO ventas (fecha, folio, total, tipo_precio, metodo_pago, vendedor) VALUES (?,?,?,?,?,?)",
+                           (now.isoformat(), folio_venta, total,
+                            "Mayoreo" if str(metodo).startswith("EMPLEADO") else self.tipo_precio.get(),
+                            metodo, self.combo_medico.get()))
+            vid = cursor.lastrowid
+
+            for i in self.venta_items:
+                req = i["cantidad"]
+                if not str(i["codigo"]).startswith("SERV_"):
+                    cursor.execute("SELECT id, cantidad FROM lotes WHERE codigo_producto=? ORDER BY fecha_caducidad ASC", (i["codigo"],))
+                    for lid, lcant in cursor.fetchall():
+                        if req <= 0: break
+                        take = min(req, lcant)
+                        cursor.execute("UPDATE lotes SET cantidad = cantidad - ? WHERE id=?", (take, lid))
+                        req -= take
+                cursor.execute("INSERT INTO detalle_venta (venta_id, codigo_producto, cantidad, precio_unitario, subtotal, descripcion) VALUES (?,?,?,?,?,?)",
+                               (vid, i["codigo"], i["cantidad"], i["precio"], i["subtotal"], i["nombre"]))
+
+            saldo_pendiente = None
+            if metodo == "CRÉDITO" and cliente:
+                cursor.execute("INSERT INTO notas_clientes (cliente, fecha, concepto, monto, estado) VALUES (?,?,?,?,?)",
+                               (cliente.upper(), now.strftime("%d/%m/%Y"), f"Ticket {folio_venta}", total, "PENDIENTE"))
+            elif str(metodo).startswith("EMPLEADO") and cliente:
+                saldo_pendiente = round(total, 2)
+                resumen = ", ".join(f"{i['cantidad']:g}x {i['nombre']}" for i in self.venta_items)
+                cursor.execute("INSERT INTO deudas_empleados (empleado, fecha, concepto, monto, estado) VALUES (?,?,?,?,?)",
+                               (cliente, now.strftime("%d/%m/%Y"), f"TICKET {folio_venta}: {resumen}".upper(), total, "PENDIENTE"))
+            elif metodo == "ABONO" and cliente:
+                saldo_pendiente = round(total - monto_recibido, 2)
+                cursor.execute("INSERT INTO notas_clientes (cliente, fecha, concepto, monto, estado) VALUES (?,?,?,?,?)",
+                               (cliente.upper(), now.strftime("%d/%m/%Y"), f"Saldo pendiente Ticket {folio_venta}", saldo_pendiente, "PENDIENTE"))
+                cursor.execute("INSERT INTO movimientos_caja (fecha, tipo, motivo, monto) VALUES (?,?,?,?)",
+                               (now.isoformat(), "INGRESO", f"ABONO de {cliente.upper()} (Ticket {folio_venta})", monto_recibido))
+
+            conn.commit()
+        except Exception as e:
+            try: conn.rollback()
+            except Exception: pass
+            messagebox.showerror("Error al cobrar",
+                                 f"La venta NO se registró y el inventario no cambió.\nIntenta de nuevo.\n\nDetalle: {e}", parent=self)
+            return False
+        finally:
+            try: conn.close()
+            except Exception: pass
+
         self.ultimo_ticket = {
             "folio": folio_venta, "total": total, "metodo": metodo, 
             "recibido": monto_recibido, "items": list(self.venta_items),
@@ -591,13 +598,13 @@ class PestanaCaja(tk.Frame):
         self.lbl_ultimo_pago.config(text=f"Pagó Con: {pago_str}")
         self.lbl_ultimo_cambio.config(text=f"Cambio: ${cambio_final:,.2f}")
         
-        try:
-            import serial
-            puerto = self._leer_config('puerto_cajon', 'COM3')
-            cajon = serial.Serial(puerto, 9600, timeout=1)
-            cajon.write(b'\x1B\x70\x00\x19\xFA') 
-            cajon.close()
-        except: pass
+        ok_cajon, err_cajon = impresion.abrir_cajon()
+        if not ok_cajon:
+            try:
+                with open("errores_hardware.log", "a", encoding="utf-8") as lg:
+                    lg.write(f"{datetime.now().isoformat()} cajon: {err_cajon}\n")
+            except Exception:
+                pass
         
         self.mostrar_opciones_ticket(folio_venta, total, list(self.venta_items), saldo_pendiente, monto_recibido)
         self.venta_items = []

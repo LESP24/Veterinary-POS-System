@@ -5,6 +5,7 @@ import os
 import shutil
 from database import db
 import config
+from modulos import conteo
 
 class PestanaInventario(tk.Frame):
     def __init__(self, parent):
@@ -104,6 +105,7 @@ class PestanaInventario(tk.Frame):
         mk_btn("USB", "#8E44AD", self.respaldar_usb)
         mk_btn("📊 ROTACIÓN", "#F39C12", self.abrir_reporte_rotacion) 
         mk_btn("🏕️ USO INTERNO", "#16A085", self.abrir_uso_interno) # <-- NUEVO BOTÓN
+        mk_btn("📋 CONTEO", "#2471A3", self.abrir_conteo)
 
         # --- BARRA DE BÚSQUEDA ---
         f_search = tk.Frame(self, bg="#F4F6F7", padx=15, pady=5)
@@ -548,6 +550,10 @@ class PestanaInventario(tk.Frame):
     # =========================================================
     # NUEVAS FUNCIONES DE AUDITORÍA Y REPORTES
     # =========================================================
+    def abrir_conteo(self):
+        """Conteo de inventario guiado (modo libre y modo por lista)."""
+        conteo.abrir(self.winfo_toplevel(), self.verificar_pin, self.cargar_inventario_completo)
+
     def crear_barra_herramientas_auditoria(self):
         # Esta es la barra que aparecerá hasta arriba
         f_herramientas = tk.Frame(self, bg="#ecf0f1", bd=1, relief="solid")

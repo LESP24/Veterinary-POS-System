@@ -54,6 +54,7 @@ class PestanaPersonal(tk.Frame):
 
         self.construir_pestaña_nomina()
         self.construir_pestaña_adeudos()
+        self.notebook.bind("<<NotebookTabChanged>>", lambda e: self.cargar_adeudos())
 
     # =======================================================
     # PESTAÑA 1: RELOJ CHECADOR Y NÓMINA
@@ -165,7 +166,7 @@ class PestanaPersonal(tk.Frame):
         self.c_emp_deuda = ttk.Combobox(f_izq, values=empleados_nomina, state="readonly", font=("Segoe UI", 11))
         self.c_emp_deuda.pack(fill="x", padx=15, pady=2)
         self.c_emp_deuda.set(empleados_nomina[0])
-        self.c_emp_deuda.bind("<<ComboboxSelected>>", self.cargar_adeudos)
+        self.c_emp_deuda.bind("<<ComboboxSelected>>", self._elegir_empleado_adeudo)
 
         tk.Label(f_izq, text="Concepto (Ej: Bulto Nupec, Adelanto):", bg="#F4F6F7", font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=15, pady=(10,0))
         self.e_concepto_deuda = ttk.Entry(f_izq, font=("Segoe UI", 11))
@@ -183,6 +184,17 @@ class PestanaPersonal(tk.Frame):
         f_head_der = tk.Frame(f_der, bg="#34495E", pady=8)
         f_head_der.pack(fill="x")
         tk.Label(f_head_der, text="📜 HISTORIAL DE DEUDAS Y ABONOS DEL PERSONAL", font=("Segoe UI", 11, "bold"), fg="white", bg="#34495E").pack()
+
+        f_filtro = tk.Frame(f_der, bg="white")
+        f_filtro.pack(fill="x", padx=10, pady=(10, 0))
+        tk.Label(f_filtro, text="Mostrar deudas de:", bg="white", font=("Segoe UI", 11, "bold")).pack(side="left")
+        self.c_filtro_deuda = ttk.Combobox(f_filtro, values=["TODOS"] + [e for e in empleados_nomina if e != "Sin empleados registrados"],
+                                           state="readonly", font=("Segoe UI", 11), width=18)
+        self.c_filtro_deuda.set("TODOS")
+        self.c_filtro_deuda.pack(side="left", padx=8)
+        self.c_filtro_deuda.bind("<<ComboboxSelected>>", self.cargar_adeudos)
+        self.lbl_total_deudas = tk.Label(f_filtro, text="", bg="white", fg="#c0392b", font=("Segoe UI", 12, "bold"))
+        self.lbl_total_deudas.pack(side="right")
 
         cols = ("ID", "Empleado", "Fecha", "Concepto / Detalles", "Deuda Restante", "Estado")
         self.tree_deudas = ttk.Treeview(f_der, columns=cols, show="headings", style="Premium.Treeview")
@@ -409,14 +421,24 @@ class PestanaPersonal(tk.Frame):
     # =======================================================
     # FUNCIONES LÓGICAS: ADEUDOS DEL PERSONAL
     # =======================================================
+    def _elegir_empleado_adeudo(self, event=None):
+        self.c_filtro_deuda.set(self.c_emp_deuda.get())
+        self.cargar_adeudos()
+
     def cargar_adeudos(self, event=None):
         self.tree_deudas.delete(*self.tree_deudas.get_children())
-        emp = self.c_emp_deuda.get()
+        emp = self.c_filtro_deuda.get()
         conn = db.conectar(); cursor = conn.cursor()
-        cursor.execute("SELECT id, empleado, fecha, concepto, monto, estado FROM deudas_empleados WHERE empleado=? ORDER BY id DESC", (emp,))
+        if emp == "TODOS":
+            cursor.execute("SELECT id, empleado, fecha, concepto, monto, estado FROM deudas_empleados ORDER BY id DESC")
+        else:
+            cursor.execute("SELECT id, empleado, fecha, concepto, monto, estado FROM deudas_empleados WHERE empleado=? ORDER BY id DESC", (emp,))
+        total = 0.0
         for r in cursor.fetchall():
             self.tree_deudas.insert("", "end", values=(r[0], r[1], r[2], r[3], f"${r[4]:,.2f}", r[5]), tags=(r[5],))
+            if r[5] == "PENDIENTE": total += r[4] or 0
         conn.close()
+        self.lbl_total_deudas.config(text=f"Pendiente: ${total:,.2f}")
 
     def guardar_adeudo(self):
         emp = self.c_emp_deuda.get()
@@ -446,9 +468,9 @@ class PestanaPersonal(tk.Frame):
 
         if estado == "PAGADO" or deuda_restante <= 0: return messagebox.showinfo("Info", "Esta deuda ya fue liquidada.")
 
+        if not self.verificar_pin(): return   # solo el PIN de administrador autoriza recibir abonos
         abono = simpledialog.askfloat("Abono de Empleado", f"Deuda de {emp}: ${deuda_restante:,.2f}\n\n¿Cuánto dinero está entregando (abonando) a la clínica?", minvalue=1, maxvalue=deuda_restante, parent=self)
         if not abono: return
-        if not self.verificar_pin(): return
 
         nueva_deuda = deuda_restante - abono
         nuevo_estado = 'PAGADO' if nueva_deuda <= 0 else 'PENDIENTE'
